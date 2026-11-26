@@ -19,6 +19,7 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { Mic, SendHorizontal, X } from 'lucide-react';
 import { apiFetch } from '@/app/lib/auth';
+import { useVoiceInput } from '@/hooks/useVoiceInput';
 import { getPersona, setPersona, type Persona } from './persona';
 
 export const T = {
@@ -26,23 +27,98 @@ export const T = {
   limeHover: '#c5e98f',
   ink: 'var(--mc-on-accent)',
   text: 'var(--mc-text)',
-  // All text is white (founder decision, 2026-10-17): grey on teal was hard
-  // to read. Hierarchy comes from size and weight, not from dimmer tones.
-  // All text is white (2026-10-17): grey on teal was hard to read.
-  // Hierarchy comes from size and weight, not from dimmer tones.
-  muted: 'var(--mc-text)',
-  dim: 'var(--mc-text)',
-  orange: 'var(--mc-orange)',
-  amber: 'var(--mc-amber)',
+  // v2 tones (2026-11-26 handoff): mut and dim are near-white mint on the
+  // dark ground, high enough contrast to keep the 2026-10-17 readability call.
+  muted: 'var(--pp-mut)',
+  dim: 'var(--pp-dim)',
+  orange: 'var(--pp-warn)',
+  amber: 'var(--pp-hold)',
   red: 'var(--mc-red)',
-  blue: 'var(--mc-blue)',
-  card: 'var(--mc-card)',
-  cardBorder: 'rgba(var(--mc-fg-rgb),0.12)',
+  blue: 'var(--pp-agent)',
+  agent: 'var(--pp-agent)',
+  card: 'var(--pp-card)',
+  cardHi: 'var(--pp-card-hi)',
+  cardBorder: 'var(--pp-line)',
+  line: 'var(--pp-line)',
+  lineHi: 'var(--pp-line-hi)',
+  limeSoft: 'var(--pp-lime-soft)',
+  agentSoft: 'var(--pp-agent-soft)',
+  warnSoft: 'var(--pp-warn-soft)',
+  holdSoft: 'var(--pp-hold-soft)',
   row: 'rgba(var(--mc-fg-rgb),0.03)',
-  rowBorder: 'rgba(var(--mc-fg-rgb),0.08)',
-  chip: 'rgba(var(--mc-fg-rgb),0.07)',
-  chipBorder: 'rgba(var(--mc-fg-rgb),0.14)',
+  rowBorder: 'var(--pp-line)',
+  chip: 'rgba(var(--mc-fg-rgb),0.06)',
+  chipBorder: 'var(--pp-line-hi)',
 };
+
+/** "Yours": waits for the practitioner and comes with buttons. */
+export function Dot({ size = 9, color = T.lime }: { size?: number; color?: string }) {
+  return <span aria-hidden style={{ width: size, height: size, flex: 'none', borderRadius: '50%', background: color, display: 'inline-block' }} />;
+}
+
+/** "MeO did it": past tense, with a receipt, never with buttons. */
+export function Diamond({ size = 8, color = T.agent }: { size?: number; color?: string }) {
+  return <span aria-hidden style={{ width: size, height: size, flex: 'none', background: color, transform: 'rotate(45deg)', borderRadius: 1, display: 'inline-block', margin: '0 1px' }} />;
+}
+
+/** A resolved decision: what you chose, then what MeO did about it. */
+export function YouThenMeo({ choice, follow }: { choice: string; follow?: string[] }) {
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 13 }}>
+      <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}><Dot size={8} /><b>You:</b> {choice}</div>
+      {(follow ?? []).map((f) => (
+        <div key={f} style={{ display: 'flex', gap: 8, alignItems: 'center', color: T.agent }}><Diamond size={7} />{f}</div>
+      ))}
+    </div>
+  );
+}
+
+export function Eyebrow({ children, color = T.dim, mark }: { children: React.ReactNode; color?: string; mark?: 'dot' | 'diamond' }) {
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 9, fontSize: 11, fontWeight: 800, letterSpacing: '0.14em', textTransform: 'uppercase', color }}>
+      {mark === 'dot' && <Dot color={color} />}
+      {mark === 'diamond' && <Diamond color={color} />}
+      {children}
+    </div>
+  );
+}
+
+export function initials(name?: string | null) {
+  return (name || '').replace(/^(dr|prof|mr|mrs|ms|mx)\.?\s+/i, '').replace(/[^A-Za-z ]/g, '').split(' ')
+    .filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase() || 'P';
+}
+
+export function Avatar({ name, size = 44, tone = 'lime' }: { name?: string | null; size?: number; tone?: 'lime' | 'warn' | 'quiet' }) {
+  const bg = tone === 'warn' ? T.warnSoft : tone === 'quiet' ? T.cardHi : T.limeSoft;
+  const fg = tone === 'warn' ? T.orange : tone === 'quiet' ? T.muted : T.lime;
+  return (
+    <span aria-hidden style={{ width: size, height: size, flex: 'none', borderRadius: '50%', background: bg, color: fg, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontWeight: 800, fontSize: size >= 44 ? 15 : 13 }}>
+      {initials(name)}
+    </span>
+  );
+}
+
+/** Pill-group switch, as in the panel header and Review. */
+export function Segmented<K extends string>({ value, options, onChange, label }: {
+  value: K; label: string; onChange: (k: K) => void;
+  options: { id: K; label: React.ReactNode; mark?: 'dot' | 'diamond' }[];
+}) {
+  return (
+    <div role="tablist" aria-label={label} style={{ display: 'flex', gap: 4, padding: 4, border: `1px solid ${T.lineHi}`, borderRadius: 999, width: 'max-content', maxWidth: '100%', overflowX: 'auto' }}>
+      {options.map((o) => {
+        const on = o.id === value;
+        return (
+          <button key={o.id} role="tab" aria-selected={on} onClick={() => onChange(o.id)} className="mc-press"
+            style={{ border: 0, borderRadius: 999, padding: '10px 18px', fontSize: 14, fontWeight: 800, cursor: 'pointer', whiteSpace: 'nowrap', display: 'inline-flex', alignItems: 'center', gap: 9, fontFamily: 'inherit', background: on ? T.limeSoft : 'transparent', color: on ? T.text : T.muted }}>
+            {o.mark === 'dot' && <Dot size={8} />}
+            {o.mark === 'diamond' && <Diamond />}
+            {o.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
 
 /** One stylesheet for the things inline styles cannot express. */
 export function PortalStyles() {
@@ -56,10 +132,24 @@ export function PortalStyles() {
       /* The portal never scrolls as a page: only its panes do. overflow: clip
          (not hidden) on the shell refuses programmatic scrolling too, so a
          jump-to-section cannot push the whole layout up and strand it there. */
-      html:has(.mc-portal), body:has(.mc-portal) { height: 100%; overflow: hidden; overscroll-behavior: none; }
+      html:has(.mc-portal), body:has(.mc-portal) { height: 100%; overflow: hidden; overflow: clip; overscroll-behavior: none; }
       .mc-portal a:hover { color: inherit; }
+      .mc-portal h1, .mc-portal h2, .mc-portal h3, .mc-portal h4 { font-family: inherit; }
       .mc-portal :focus-visible { outline: 2px solid ${T.lime}; outline-offset: 2px; border-radius: 10px; }
       .mc-sheet { transform-origin: bottom center; animation: mc-rise 220ms cubic-bezier(0.2, 0.9, 0.3, 1); }
+      /* Pane and receipt arrival: a short, critically damped settle (no overshoot). */
+      .mc-enter { animation: mc-enter 360ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+      @keyframes mc-enter { from { opacity: 0.2; transform: translateY(14px); } to { opacity: 1; transform: none; } }
+      .mc-menuitem:hover { background: var(--pp-card-hi) !important; }
+      .mc-rulelink { transition: color 150ms ease-out; }
+      .mc-rulelink:hover { color: var(--pp-lime) !important; }
+      .mc-portal a.mc-press:hover { text-decoration: none; }
+      @keyframes mc-pulse { 0% { box-shadow: 0 0 0 0 rgba(var(--mc-accent-rgb),0.5); } 70% { box-shadow: 0 0 0 18px rgba(var(--mc-accent-rgb),0); } 100% { box-shadow: 0 0 0 0 rgba(var(--mc-accent-rgb),0); } }
+      .mc-levels span { transform: scaleY(0.08); transition: transform 240ms ease-out; }
+      .mc-levels.on span { animation: mc-level 700ms ease-in-out infinite alternate; }
+      @keyframes mc-level { from { transform: scaleY(0.12); } to { transform: scaleY(var(--peak, 0.6)); } }
+      @media (prefers-reduced-motion: reduce) { .mc-levels.on span { animation: none; transform: scaleY(var(--peak, 0.6)); } }
+      .mc-rule-focus { background: var(--pp-lime-soft) !important; transition: background 500ms ease-out; }
       @keyframes mc-rise { from { opacity: 0; transform: translateY(8px) scale(0.985); } to { opacity: 1; transform: none; } }
       /* Layout that bends instead of spilling sideways. */
       .mc-cols { display: grid; grid-template-columns: minmax(0, 1fr) 400px; gap: 16px; align-items: start; }
@@ -80,7 +170,8 @@ export function PortalStyles() {
       @media (prefers-reduced-motion: reduce) {
         .mc-press, .mc-row { transition: none; }
         .mc-press:active { transform: none; }
-        .mc-sheet { animation: mc-fade 150ms ease; }
+        .mc-sheet, .mc-enter { animation: mc-fade 150ms ease; }
+        .mc-pulse { animation: none !important; }
         @keyframes mc-fade { from { opacity: 0; } to { opacity: 1; } }
       }
       @media (prefers-reduced-transparency: reduce) {
@@ -135,12 +226,12 @@ export function Btn({ children, primary, onClick, href, disabled, type, style }:
   disabled?: boolean; type?: 'button' | 'submit'; style?: React.CSSProperties;
 }) {
   const s: React.CSSProperties = {
-    display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 14, fontWeight: 600,
+    display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 14,
     fontFamily: 'inherit', cursor: disabled ? 'default' : 'pointer', textDecoration: 'none',
-    borderRadius: 12, padding: '11px 18px', opacity: disabled ? 0.5 : 1,
+    borderRadius: 999, padding: '10px 18px', opacity: disabled ? 0.5 : 1, fontWeight: 800,
     color: primary ? T.ink : T.text,
     background: primary ? T.lime : T.chip,
-    border: `1px solid ${primary ? T.lime : T.chipBorder}`,
+    border: `1px solid ${primary ? T.lime : T.chipBorder}`, whiteSpace: 'nowrap',
     ...style,
   };
   if (href) return <Link href={href} className="mc-press" style={s}>{children}</Link>;
@@ -149,10 +240,10 @@ export function Btn({ children, primary, onClick, href, disabled, type, style }:
 
 export function PageHeader({ title, sub, right }: { title: string; sub?: React.ReactNode; right?: React.ReactNode }) {
   return (
-    <header style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 16, padding: '20px 28px 0' }}>
+    <header style={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', flexWrap: 'wrap', gap: 16, padding: '36px 44px 0', maxWidth: 1324 }}>
       <div style={{ minWidth: 0 }}>
-        <h1 style={{ margin: 0, fontSize: 22, fontWeight: 700, letterSpacing: '-0.01em' }}>{title}</h1>
-        {sub && <div style={{ fontSize: 13, color: T.muted, marginTop: 3 }}>{sub}</div>}
+        <h1 style={{ margin: 0, fontSize: 30, fontWeight: 800, letterSpacing: '-0.02em', lineHeight: 1.2 }}>{title}</h1>
+        {sub && <div style={{ fontSize: 15, color: T.muted, marginTop: 4 }}>{sub}</div>}
       </div>
       {right && <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>{right}</div>}
     </header>
@@ -164,7 +255,7 @@ export function Screen({ header, children, ask }: { header: React.ReactNode; chi
   return (
     <div style={{ flex: 1, minWidth: 0, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
       {header}
-      <div data-mc-scroll style={{ flex: 1, minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain', padding: '16px 28px 20px' }}>{children}</div>
+      <div data-mc-scroll style={{ flex: 1, minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain', padding: '22px 44px 72px' }}><div className="mc-pane" style={{ maxWidth: 1280 }}>{children}</div></div>
       {ask}
     </div>
   );
@@ -300,6 +391,16 @@ export function AskBar({ patientId, placeholder, chips }: { patientId: string; p
   const [open, setOpen] = useState(false);
   const busy = turns.length > 0 && turns[turns.length - 1].a === null;
   const endRef = useRef<HTMLDivElement>(null);
+  const typedRef = useRef('');
+  const voice = useVoiceInput({
+    lang: 'en-GB',
+    onResult: (t, isFinal) => {
+      const base = typedRef.current ? `${typedRef.current} ` : '';
+      setInput(base + t);
+      if (isFinal) typedRef.current = base + t;
+    },
+  });
+  useEffect(() => { if (voice.listening) typedRef.current = input.trim(); }, [voice.listening]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Scroll the answer sheet itself. scrollIntoView would also scroll every
   // ancestor, including the clipped shell, and shift the whole portal up.
@@ -336,14 +437,14 @@ export function AskBar({ patientId, placeholder, chips }: { patientId: string; p
   };
 
   return (
-    <div style={{ position: 'relative', padding: '12px 28px 20px' }}>
+    <div style={{ position: 'relative', padding: '12px 44px 20px', maxWidth: 1324 }}>
       {open && turns.length > 0 && (
         <div
           className="mc-sheet mc-glass"
           role="log"
           aria-live="polite"
           style={{
-            position: 'absolute', left: 28, right: 28, bottom: 'calc(100% - 4px)', maxHeight: '52vh', overflowY: 'auto',
+            position: 'absolute', left: 44, right: 44, bottom: 'calc(100% - 4px)', maxHeight: '52vh', overflowY: 'auto',
             background: 'var(--mc-sheet)', backdropFilter: 'blur(18px) saturate(140%)',
             border: `1px solid ${T.chipBorder}`, borderRadius: 16, padding: '14px 18px',
             boxShadow: '0 -18px 40px rgba(0,0,0,0.28)',
@@ -402,10 +503,12 @@ export function AskBar({ patientId, placeholder, chips }: { patientId: string; p
           aria-label="Ask MeO about this patient"
           style={{ flex: 1, minWidth: 0, background: 'transparent', border: 0, outline: 'none', color: T.text, fontSize: 13.5, fontFamily: 'inherit' }}
         />
-        <button type="button" aria-label="Voice input is not available in the portal yet" disabled
-          style={{ width: 34, height: 34, borderRadius: 10, background: 'rgba(var(--mc-fg-rgb),0.08)', border: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', opacity: 0.5 }}>
-          <Mic size={15} color={T.muted} />
-        </button>
+        {voice.isSupported && (
+          <button type="button" aria-label={voice.listening ? 'Stop dictating' : 'Dictate your question'} aria-pressed={voice.listening} onClick={voice.toggle} className="mc-press"
+            style={{ width: 34, height: 34, borderRadius: 10, background: voice.listening ? T.lime : 'rgba(var(--mc-fg-rgb),0.08)', border: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}>
+            <Mic size={15} color={voice.listening ? T.ink : T.muted} />
+          </button>
+        )}
         <button type="submit" aria-label="Send" className="mc-press" disabled={busy || !input.trim()}
           style={{ width: 34, height: 34, borderRadius: 10, background: T.lime, border: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', opacity: busy || !input.trim() ? 0.6 : 1 }}>
           <SendHorizontal size={15} color={T.ink} />

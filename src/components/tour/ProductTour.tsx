@@ -11,9 +11,11 @@ interface ProductTourProps {
   onFinish: () => void;
   /** Defaults to the chat tour; screen tours pass their own. */
   steps?: Step[];
+  /** Fixed-layout screens (the practitioner portal) pass false: scrolling the page shifts the shell. */
+  scroll?: boolean;
 }
 
-export function ProductTour({ run, onFinish, steps = MEO_TOUR_STEPS }: ProductTourProps) {
+export function ProductTour({ run, onFinish, steps = MEO_TOUR_STEPS, scroll = true }: ProductTourProps) {
   const { colors } = useTheme();
 
   const handleEvent = useCallback((data: EventData, _controls: Controls) => {
@@ -28,7 +30,7 @@ export function ProductTour({ run, onFinish, steps = MEO_TOUR_STEPS }: ProductTo
       steps={steps}
       run={run}
       continuous
-      scrollToFirstStep
+      scrollToFirstStep={scroll}
       onEvent={handleEvent}
       options={{
         primaryColor: colors.primary,

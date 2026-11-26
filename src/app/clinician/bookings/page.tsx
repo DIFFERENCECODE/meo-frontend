@@ -1,7 +1,11 @@
 'use client';
 
 import React, { useState, useEffect, useCallback } from 'react';
-import { getClinicianBookings, type ClinicianBooking } from '../store';
+import Link from 'next/link';
+import { deleteClinicianBooking, getClinicianBookings, type ClinicianBooking } from '../store';
+import { Diamond } from '../ui';
+
+const heldByMeo = (b: ClinicianBooking) => b.notes?.startsWith('Held by MeO');
 
 type Filter = 'all' | ClinicianBooking['status'];
 
@@ -40,10 +44,10 @@ export default function BookingsPage() {
   const filtered = filter === 'all' ? bookings : bookings.filter((b) => b.status === filter);
 
   return (
-    <main style={{ flex: 1, minWidth: 0, position: 'relative', overflowY: 'auto', padding: '34px 40px' }}>
+    <main style={{ flex: 1, minWidth: 0, position: 'relative', overflowY: 'auto', padding: '36px 44px 72px' }}>
 
-      <h1 style={{ margin: 0, fontSize: 28, fontWeight: 800, letterSpacing: '-.025em' }}>Bookings</h1>
-      <div style={{ marginTop: 7, fontSize: 14, color: 'var(--mc-text)' }}>Sessions booked through your MeO listings</div>
+      <h1 style={{ margin: 0, fontSize: 30, fontWeight: 800, letterSpacing: '-.02em' }}>Bookings</h1>
+      <div style={{ marginTop: 4, fontSize: 15, color: 'var(--pp-mut)' }}>Sessions booked through your MeO listings, by patients, by you, or drafted by MeO for you to confirm.</div>
 
       {/* Filter pills */}
       <div style={{ display: 'flex', gap: 8, marginTop: 22 }}>
@@ -66,7 +70,7 @@ export default function BookingsPage() {
 
         {filtered.length === 0 ? (
           <div style={{ padding: '48px 22px', textAlign: 'center', color: 'rgba(var(--mc-fg-rgb),.35)', fontSize: 13 }}>
-            {bookings.length === 0 ? 'No bookings yet — add listings so patients can book sessions.' : `No ${filter} bookings.`}
+            {bookings.length === 0 ? 'No bookings yet. Add listings so patients can book sessions.' : `No ${filter} bookings.`}
           </div>
         ) : (
           filtered.map((b) => {
@@ -87,7 +91,14 @@ export default function BookingsPage() {
                 <div style={{ fontSize: 13, color: 'rgba(var(--mc-fg-rgb),.85)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{b.listingTitle}</div>
                 <div style={{ fontSize: 13, color: 'rgba(var(--mc-fg-rgb),.85)' }}>{formatDate(b.scheduledDate, b.scheduledTime)}</div>
                 <div>
-                  <span style={{ display: 'inline-block', fontSize: 11, fontWeight: 700, letterSpacing: '.06em', textTransform: 'uppercase', padding: '5px 11px', borderRadius: 999, background: badge.bg, color: badge.fg }}>{b.status}</span>
+                  {heldByMeo(b) && b.status === 'upcoming' ? (
+                    <div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 700, fontSize: 13, color: 'var(--pp-agent)' }}><Diamond />Drafted by MeO</div>
+                      <button onClick={() => { deleteClinicianBooking(b.id); refresh(); }} style={{ marginTop: 6, cursor: 'pointer', borderRadius: 999, padding: '5px 12px', fontSize: 12, fontWeight: 800, fontFamily: 'inherit', background: 'transparent', color: 'var(--pp-ink)', border: '1px solid var(--pp-line-hi)' }}>Release slot</button>
+                    </div>
+                  ) : (
+                    <span style={{ display: 'inline-block', fontSize: 11, fontWeight: 700, letterSpacing: '.06em', textTransform: 'uppercase', padding: '5px 11px', borderRadius: 999, background: badge.bg, color: badge.fg }}>{b.status}</span>
+                  )}
                 </div>
                 <div style={{ textAlign: 'right' }}>
                   <button onClick={() => setSelected(b)} style={{ cursor: 'pointer', padding: '7px 16px', borderRadius: 999, background: 'none', border: '1px solid rgba(var(--mc-fg-rgb),.2)', color: 'var(--mc-text)', fontSize: 12.5, fontWeight: 600, fontFamily: 'inherit' }}
@@ -151,6 +162,9 @@ export default function BookingsPage() {
           </div>
         </div>
       )}
+      <div style={{ fontSize: 14, color: 'var(--pp-mut)', marginTop: 14 }}>
+        Try saying “Book Lech in for two weeks from now” in <Link href="/clinician/talk" style={{ color: 'var(--pp-lime)' }}>Talk to MeO</Link>. MeO drafts the slot here; no invite is sent.
+      </div>
     </main>
   );
 }

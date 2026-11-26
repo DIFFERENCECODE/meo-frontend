@@ -42,3 +42,14 @@ export function PanelProvider({ children }: { children: React.ReactNode }) {
 export function usePanel() {
   return useContext(Ctx);
 }
+
+/** Rows a rule sent to the practitioner. One definition for the sidebar badge,
+ *  the panel headline and the patient pill, so the three counts always agree. */
+export function waitingRows(rows: PanelRow[]): PanelRow[] {
+  return rows.filter((r) => r.urgency_level !== 'low');
+}
+
+/** Quiet patients MeO is still nudging, under the practitioner's contact rule. */
+export function chasingRows(rows: PanelRow[]): PanelRow[] {
+  return rows.filter((r) => r.urgency_level === 'low' && r.chasing);
+}

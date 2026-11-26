@@ -822,6 +822,83 @@ html {
   --foreground: #ffffff;
 }
 
+/* ── Practitioner portal v2 (Claude Design handoff, 2026-11-26) ───────────────
+   Scoped to .mc-portal so the patient app keeps its own palette. The --mc-*
+   overrides re-theme every existing portal instrument in one place; the --pp-*
+   names are the handoff's own (ink/mut/dim, lime = yours, agent = MeO did it,
+   warn = clinical out-of-range only, hold = held back or missing). */
+.mc-portal {
+  --pp-bg: #f2f5f0;
+  --pp-grad: linear-gradient(155deg, #f4f7f2 0%, #eef3ec 60%, #e7efe8 100%);
+  --pp-side: #e4ece5;
+  --pp-card: #ffffff;
+  --pp-card-hi: #f6f9f5;
+  --pp-field: #f4f7f3;
+  --pp-line: rgba(18, 48, 38, 0.12);
+  --pp-line-hi: rgba(18, 48, 38, 0.24);
+  --pp-ink: #12261f;
+  --pp-mut: #33473d;
+  --pp-dim: #4c6056;
+  --pp-lime: #3f7d17;
+  --pp-on-lime: #ffffff;
+  --pp-lime-soft: rgba(63, 125, 23, 0.10);
+  --pp-warn: #b9530d;
+  --pp-warn-soft: rgba(185, 83, 13, 0.09);
+  --pp-hold: #8a6200;
+  --pp-hold-soft: rgba(138, 98, 0, 0.09);
+  --pp-agent: #21705f;
+  --pp-agent-soft: rgba(33, 112, 95, 0.09);
+  --pp-shadow: 0 18px 44px rgba(18, 48, 38, 0.16);
+
+  --mc-fg-rgb: 18, 38, 31;
+  --mc-text: var(--pp-ink);
+  --mc-ground: var(--pp-grad);
+  --mc-ground-solid: var(--pp-bg);
+  --mc-card: var(--pp-card);
+  --mc-card-solid: var(--pp-card);
+  --mc-card-soft: var(--pp-card-hi);
+  --mc-sidebar: var(--pp-side);
+  --mc-sheet: rgba(255, 255, 255, 0.97);
+  --mc-accent: var(--pp-lime);
+  --mc-accent-rgb: 63, 125, 23;
+  --mc-on-accent: var(--pp-on-lime);
+  --mc-amber: var(--pp-hold);
+  --mc-orange: var(--pp-warn);
+  --mc-blue: var(--pp-agent);
+  --mc-input: var(--pp-field);
+  --mc-input-soft: var(--pp-field);
+}
+.dark .mc-portal {
+  --pp-bg: #1a332d;
+  --pp-grad: linear-gradient(155deg, #18302a 0%, #1f3d35 45%, #28493f 100%);
+  --pp-side: #132a24;
+  --pp-card: rgba(255, 255, 255, 0.045);
+  --pp-card-hi: rgba(255, 255, 255, 0.08);
+  --pp-field: rgba(0, 0, 0, 0.18);
+  --pp-line: rgba(255, 255, 255, 0.10);
+  --pp-line-hi: rgba(255, 255, 255, 0.2);
+  --pp-ink: #eef3ee;
+  --pp-mut: #d3dfd7;
+  --pp-dim: #aec2b6;
+  --pp-lime: #9fd65b;
+  --pp-on-lime: #10241a;
+  --pp-lime-soft: rgba(159, 214, 91, 0.14);
+  --pp-warn: #f28c42;
+  --pp-warn-soft: rgba(242, 140, 66, 0.14);
+  --pp-hold: #e7bd4f;
+  --pp-hold-soft: rgba(231, 189, 79, 0.14);
+  --pp-agent: #86d0c0;
+  --pp-agent-soft: rgba(134, 208, 192, 0.12);
+  --pp-shadow: 0 18px 44px rgba(0, 0, 0, 0.35);
+
+  --mc-fg-rgb: 238, 243, 238;
+  --mc-accent-rgb: 159, 214, 91;
+  --mc-sheet: rgba(19, 42, 36, 0.96);
+}
+@media (prefers-reduced-transparency: reduce) {
+  .dark .mc-portal { --pp-card: #203a33; --pp-card-hi: #26443c; --mc-sheet: #132a24; }
+}
+
 /* Trend lines draw in; points arrive after the line reaches them. */
 .meo-draw { stroke-dasharray: 1; stroke-dashoffset: 1; animation: meo-draw 900ms cubic-bezier(0.25, 0.8, 0.3, 1) forwards; }
 @keyframes meo-draw { to { stroke-dashoffset: 0; } }

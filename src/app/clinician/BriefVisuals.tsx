@@ -257,6 +257,81 @@ export function BloodsCard({ record, patientId, selected, onSelect, onLabsSaved 
   );
 }
 
+// ─── Marker trend (Needs review) ───────────────────────────────────────────────
+
+/**
+ * One marker over time, for the Needs review screen: value by date, the optimal
+ * zone shaded, each point placed by when the reading was actually taken (not
+ * evenly spaced), and the optimal thresholds drawn as labelled dashed lines.
+ * Same judgement as the rest of the record: a point outside optimal is coloured,
+ * a held-back value is a hollow ring. Larger than the tile Spark, with a dated
+ * x-axis, because this is the chart a practitioner reads to see when things moved.
+ */
+export function MarkerTrend({ s, h = 152 }: { s: Series; h?: number }) {
+  const pts = s.points;
+  const W = 360, L = 40, R = 12, Tm = 12, Bm = 28;
+  const pw = W - L - R, ph = h - Tm - Bm;
+  if (pts.length === 0) {
+    return <div style={{ fontSize: 12.5, color: INK }}>No stored readings to chart for this marker.</div>;
+  }
+  const vals = [...pts.map((p) => p.value), s.optimal_low, s.optimal_high].filter((v) => v != null) as number[];
+  let lo = Math.min(...vals), hi = Math.max(...vals);
+  const pad = (hi - lo) * 0.15 || Math.abs(hi || 1) * 0.1 || 1;
+  lo -= pad; hi += pad;
+  const t = pts.map((p) => new Date(`${p.date.slice(0, 10)}T12:00:00`).getTime());
+  const tmin = Math.min(...t), tmax = Math.max(...t), tspan = (tmax - tmin) || 1;
+  const x = (i: number) => (pts.length < 2 ? L + pw / 2 : L + ((t[i] - tmin) / tspan) * pw);
+  const y = (v: number) => Tm + ph - ((v - lo) / (hi - lo)) * ph;
+  const bandTop = s.optimal_high != null ? y(s.optimal_high) : Tm;
+  const bandBot = s.optimal_low != null ? y(s.optimal_low) : Tm + ph;
+  return (
+    <svg viewBox={`0 0 ${W} ${h}`} width="100%" role="img" aria-label={`${s.display_name} over time`} style={{ display: 'block' }}>
+      {(s.optimal_low != null || s.optimal_high != null) && (
+        <rect
+          x={L}
+          width={pw}
+          y={Math.max(Tm, Math.min(bandTop, bandBot))}
+          height={Math.max(0, Math.min(Tm + ph, Math.max(bandTop, bandBot)) - Math.max(Tm, Math.min(bandTop, bandBot)))}
+          fill={BAND}
+          rx={3}
+        />
+      )}
+      {s.optimal_high != null && (
+        <g>
+          <line x1={L} x2={L + pw} y1={y(s.optimal_high)} y2={y(s.optimal_high)} stroke={INK} strokeOpacity={0.4} strokeDasharray="3 3" />
+          <text x={L - 5} y={y(s.optimal_high) + 3} textAnchor="end" fontSize={10.5} fill={INK} opacity={0.75}>{num(s.optimal_high)}</text>
+        </g>
+      )}
+      {s.optimal_low != null && (
+        <g>
+          <line x1={L} x2={L + pw} y1={y(s.optimal_low)} y2={y(s.optimal_low)} stroke={INK} strokeOpacity={0.4} strokeDasharray="3 3" />
+          <text x={L - 5} y={y(s.optimal_low) + 3} textAnchor="end" fontSize={10.5} fill={INK} opacity={0.75}>{num(s.optimal_low)}</text>
+        </g>
+      )}
+      <line x1={L} x2={L + pw} y1={Tm + ph} y2={Tm + ph} stroke={GRID} />
+      {pts.length > 1 && (
+        <polyline points={pts.map((p, i) => `${x(i)},${y(p.value)}`).join(' ')} fill="none" stroke={INK} strokeOpacity={0.55} strokeWidth={1.8} strokeLinejoin="round" strokeLinecap="round" />
+      )}
+      {pts.map((p, i) => {
+        const outOfRange = (s.optimal_high != null && p.value > s.optimal_high) || (s.optimal_low != null && p.value < s.optimal_low);
+        const last = i === pts.length - 1;
+        return (
+          <g key={p.date + i}>
+            <title>{`${dayLabel(p.date.slice(0, 10))}: ${num(p.value)} ${s.unit}${p.held_back ? ', held back to confirm' : ''}`}</title>
+            {p.held_back
+              ? <circle cx={x(i)} cy={y(p.value)} r={4.5} fill="none" stroke={WARN} strokeWidth={2} />
+              : <circle cx={x(i)} cy={y(p.value)} r={last ? 4.5 : 3.2} fill={outOfRange ? SHORT : GOOD} stroke={RING} strokeWidth={1.6} />}
+          </g>
+        );
+      })}
+      <text x={x(0)} y={Tm + ph + 16} textAnchor={pts.length < 2 ? 'middle' : 'start'} fontSize={10.5} fill={INK} opacity={0.75}>{dayLabel(pts[0].date.slice(0, 10))}</text>
+      {pts.length > 1 && (
+        <text x={x(pts.length - 1)} y={Tm + ph + 16} textAnchor="end" fontSize={10.5} fill={INK} opacity={0.75}>{dayLabel(pts[pts.length - 1].date.slice(0, 10))}</text>
+      )}
+    </svg>
+  );
+}
+
 // ─── Moving together ──────────────────────────────────────────────────────────
 
 const LANE_W = 680, LBL = 104, RPAD = 10;

@@ -91,9 +91,6 @@ function Adherence({ b }: { b: Between | null }) {
               );
             })}
           </div>
-          <div style={{ fontSize: 13, color: T.muted, lineHeight: 1.55, marginTop: 12 }}>
-            {lines.map((l) => l.progress?.summary && `${l.body}: ${l.progress.summary}.`).filter(Boolean).join(' ')}
-          </div>
         </>
       )}
     </Card>

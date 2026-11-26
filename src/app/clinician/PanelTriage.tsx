@@ -42,6 +42,10 @@ export interface PanelRow {
   drift?: { status: 'active' | 'quiet' | 'not_started'; quiet_days: number | null; active_7d: number; last_active: string | null } | null;
   /** A lab marker outside optimal and further out than the reading before. */
   moving_away?: { display_name: string; value: number; unit: string; range: string; direction: string } | null;
+  /** Quiet, but under the practitioner's contact rule: MeO is still nudging. */
+  chasing?: { quiet_days: number; reaches_you_in: number; not_started: boolean } | null;
+  /** Which of the practitioner's rules put this row on the panel. */
+  rules_fired?: string[];
 }
 
 const TREND: Record<string, { label: string; color: string }> = {
@@ -56,7 +60,8 @@ const TREND: Record<string, { label: string; color: string }> = {
 };
 
 export function PanelTiles({ rows, consults }: { rows: PanelRow[]; consults: number }) {
-  const needReview = rows.filter((r) => r.urgency_level !== 'low').length;
+  // "Need review" is deliberately absent: it equals the Fortnight banner's
+  // "need you" count and the highlighted rows below, so it is not repeated here.
   const stalled = rows.filter((r) => (r.readings_count ?? 0) === 1).length;
   const notStarted = rows.filter((r) => (r.readings_count ?? 0) === 0).length;
   // On track means the plan is: counted lines and none well short, and
@@ -64,7 +69,6 @@ export function PanelTiles({ rows, consults }: { rows: PanelRow[]; consults: num
   const onTrack = rows.filter((r) => r.urgency_level === 'low' && (r.plan?.judged ?? 0) > 0 && (r.plan?.off_track ?? 0) === 0).length;
 
   const tiles = [
-    { label: 'Need review', n: needReview, sub: 'against what MeO flags on', color: 'var(--mc-orange)' },
     { label: 'Stalled', n: stalled, sub: 'no second reading', color: 'var(--mc-amber)' },
     { label: 'No meter reading', n: notStarted, sub: 'never taken a guided test', color: 'var(--mc-text)' },
     { label: 'On track', n: onTrack, sub: 'plan on course, nothing flagged', color: 'var(--mc-accent)' },

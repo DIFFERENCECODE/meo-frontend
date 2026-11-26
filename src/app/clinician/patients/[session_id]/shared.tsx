@@ -7,10 +7,13 @@
  * where the data cannot answer a question the card says so instead of guessing.
  */
 
-import React from 'react';
-import { useParams } from 'next/navigation';
-import { FlaskConical, Hospital, PencilLine, Utensils, Footprints, Moon } from 'lucide-react';
-import { AskBar, Card, Label, PageHeader, PatientTabs, T, firstName, useAuthed, usePatient, type AskChip } from '../../ui';
+import React, { useEffect } from 'react';
+import Link from 'next/link';
+import { useParams, usePathname, useRouter } from 'next/navigation';
+import { motion, useReducedMotion } from 'framer-motion';
+import { FlaskConical, Hospital, PencilLine, Utensils, Footprints, Moon, Mic } from 'lucide-react';
+import { AskBar, Avatar, Card, Dot, Label, T, firstName, useAuthed, usePatient, type AskChip } from '../../ui';
+import { usePanel } from '../../panel-context';
 import type { PlanProgress } from '@/components/record/PractitionerNotes';
 
 export interface Note {
@@ -97,17 +100,94 @@ export function fraction(n: Note): string | null {
   return `${p.qualifying_days ?? 0}/${p.expected}`;
 }
 
-/** Screen header for one patient: title, who and why, and the four views. */
+const TABS = [
+  { seg: '', label: 'Brief' },
+  { seg: '/review', label: 'Review' },
+  { seg: '/between', label: 'Between visits' },
+  { seg: '/after', label: 'After the session' },
+];
+const SPRING = { type: 'spring' as const, stiffness: 360, damping: 30 };
+
+/** One patient's header (handoff v2): who, why they are here, and the four
+ *  views numbered in consult order. Keys 1 to 4 switch views. `title` and
+ *  `sub` describe the current view for screen readers and the context line. */
 export function PatientHeader({ id, title, sub, right }: { id: string; title: string; sub: (name: string) => string; right?: React.ReactNode }) {
   const { data } = usePatient(id);
-  const name = data?.patient_name || '…';
+  const { rows } = usePanel();
+  const path = usePathname() || '';
+  const router = useRouter();
+  const reduce = useReducedMotion();
+  const row = rows.find((r) => r.session_id === id);
+  const name = data?.patient_name || row?.name || '…';
+  const base = `/clinician/patients/${id}`;
+  const waiting = row && row.urgency_level !== 'low' ? Math.max(1, row.rules_fired?.length ?? 1) : 0;
+
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => {
+      const tag = ((e.target as HTMLElement)?.tagName || '').toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || e.metaKey || e.ctrlKey || e.altKey) return;
+      const i = ['1', '2', '3', '4'].indexOf(e.key);
+      if (i >= 0) router.push(base + TABS[i].seg);
+    };
+    window.addEventListener('keydown', k);
+    return () => window.removeEventListener('keydown', k);
+  }, [base, router]);
+
+  const status = (seg: string): { t: string; c: string } => {
+    if (seg === '') return { t: 'The story', c: T.dim };
+    if (seg === '/review') return waiting ? { t: `${waiting} to judge`, c: T.orange } : { t: 'Nothing sent to you', c: T.dim };
+    if (seg === '/between') return { t: row?.plan?.judged ? `${row.plan.on_track} of ${row.plan.judged} lines on track` : 'In order', c: T.dim };
+    return { t: 'Note and plan', c: T.dim };
+  };
+
+  const context = [
+    row?.last_reading ? `last reading ${fmtDay(row.last_reading)}` : 'no reading yet',
+    `${row?.readings_count ?? 0} reading${row?.readings_count === 1 ? '' : 's'}`,
+    row?.plan ? `plan of ${row.plan.lines} line${row.plan.lines === 1 ? '' : 's'}` : 'no plan yet',
+  ].join(' · ');
+
   return (
-    <>
-      <PageHeader title={title} sub={sub(name)} right={right} />
-      <div style={{ padding: '12px 28px 0' }}>
-        <PatientTabs id={id} />
+    <header style={{ padding: '28px 44px 0', maxWidth: 1324 }}>
+      <Link href="/clinician" style={{ color: T.dim, fontSize: 14, fontWeight: 600, textDecoration: 'none' }}>← Panel</Link>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 16, marginTop: 14, flexWrap: 'wrap' }}>
+        <Avatar name={name} size={52} tone={row?.moving_away || row?.urgency_level === 'high' ? 'warn' : 'lime'} />
+        <div style={{ flex: 1, minWidth: 240 }}>
+          <h1 style={{ margin: 0, fontSize: 28, fontWeight: 800, letterSpacing: '-0.02em', lineHeight: 1.2 }}>
+            {name}<span className="sr-only"> · {title}</span>
+          </h1>
+          <div style={{ color: T.muted, fontSize: 14 }} title={sub(name)}>{context}</div>
+        </div>
+        {right}
+        {waiting > 0 && (
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, border: `1px solid ${T.lime}`, color: T.lime, borderRadius: 999, padding: '8px 14px', fontSize: 13, fontWeight: 700, whiteSpace: 'nowrap' }}>
+            <Dot size={8} />{waiting} waiting for you
+          </span>
+        )}
+        <Link href={`/clinician/talk?patient=${encodeURIComponent(id)}`} className="mc-press"
+          style={{ border: `1px solid ${T.lineHi}`, background: T.card, color: T.text, borderRadius: 999, padding: '9px 16px', fontSize: 13, fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 8, whiteSpace: 'nowrap', textDecoration: 'none' }}>
+          <Mic size={15} color={T.lime} aria-hidden /> Talk to MeO
+        </Link>
       </div>
-    </>
+      <nav aria-label="Patient views" style={{ position: 'relative', display: 'flex', gap: 6, marginTop: 22, borderBottom: `1px solid ${T.line}`, overflowX: 'auto', scrollbarWidth: 'none' }}>
+        {TABS.map((t, i) => {
+          const href = base + t.seg;
+          const on = path === href;
+          const st = status(t.seg);
+          return (
+            <Link key={t.seg} href={href} aria-current={on ? 'page' : undefined} className="mc-press"
+              style={{ position: 'relative', padding: '12px 18px 14px', display: 'flex', alignItems: 'center', gap: 11, flex: 'none', textDecoration: 'none' }}>
+              <span style={{ width: 24, height: 24, borderRadius: 7, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, fontWeight: 800, background: on ? T.lime : T.cardHi, color: on ? T.ink : T.muted }}>{i + 1}</span>
+              <span style={{ display: 'flex', flexDirection: 'column' }}>
+                <span style={{ fontSize: 15, fontWeight: 700, color: on ? T.text : T.muted }}>{t.label}</span>
+                <span style={{ fontSize: 12, fontWeight: 600, color: st.c }}>{st.t}</span>
+              </span>
+              {on && <motion.span layoutId="mc-tab-underline" transition={reduce ? { duration: 0 } : SPRING}
+                style={{ position: 'absolute', left: 0, right: 0, bottom: -1, height: 3, borderRadius: 3, background: T.lime }} />}
+            </Link>
+          );
+        })}
+      </nav>
+    </header>
   );
 }
 

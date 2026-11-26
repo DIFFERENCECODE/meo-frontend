@@ -11,8 +11,6 @@
  */
 
 import React from 'react';
-import Link from 'next/link';
-import { ChevronRight } from 'lucide-react';
 import type { PanelRow } from './PanelTriage';
 import { T } from './ui';
 
@@ -55,27 +53,6 @@ export function Fortnight({ rows }: { rows: PanelRow[] }) {
         <Stat n={logging} of={total} label="Still logging" sub={quiet.length ? `in the last 7 days · ${quiet.length} gone quiet` : 'in the last 7 days'} />
         <Stat n={needYou.length} of={total} label="Need you" sub="for a stated reason, nothing else interrupts" />
       </div>
-
-      {needYou.length > 0 && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 16 }}>
-          {needYou.map((r) => (
-            <Link
-              key={r.session_id}
-              href={`/clinician/patients/${r.session_id}`}
-              className="mc-row"
-              style={{
-                display: 'flex', alignItems: 'center', gap: 12, textDecoration: 'none', color: T.text,
-                padding: '10px 14px', borderRadius: 10, background: 'rgba(var(--mc-fg-rgb),0.04)', border: `1px solid ${T.rowBorder}`,
-              }}
-            >
-              <span style={{ fontSize: 13.5, fontWeight: 700, minWidth: 140 }}>{r.name}</span>
-              <span style={{ fontSize: 13, flex: 1, minWidth: 0 }}>{r.urgency_reason}</span>
-              <span style={{ fontSize: 12, fontWeight: 600, color: T.lime, whiteSpace: 'nowrap' }}>Open brief</span>
-              <ChevronRight size={15} aria-hidden />
-            </Link>
-          ))}
-        </div>
-      )}
     </section>
   );
 }

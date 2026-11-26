@@ -9,10 +9,11 @@
  * because a line nobody checks is a line nobody follows.
  */
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Check, Plus, X } from 'lucide-react';
 import { apiFetch } from '@/app/lib/auth';
-import { Btn, Card, Label, Screen, T, firstName, useAuthed, usePatient } from '../../../ui';
+import { Btn, Card, Diamond, Dot, Label, Screen, T, firstName, useAuthed, usePatient } from '../../../ui';
+import { readProposed, writeProposed, type Proposed } from '../../../proposed';
 import { usePanel } from '../../../panel-context';
 import { Columns, Note, PatientHeader, SOURCE_LABEL, VERDICT, fmtDay, usePatientId } from '../shared';
 
@@ -38,6 +39,16 @@ export default function AfterPage() {
   const [sending, setSending] = useState(false);
   const [sent, setSent] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  const [proposed, setProposed] = useState<Proposed[]>([]);
+  useEffect(() => { if (id) setProposed(readProposed(id)); }, [id]);
+  const dropProposed = (p: Proposed) => { const next = proposed.filter((x) => x.key !== p.key); setProposed(next); writeProposed(id, next); };
+  const acceptProposed = (p: Proposed) => {
+    setDrafts((ds) => [...ds.filter((d) => d.body.trim()), { key: p.key, body: p.body, target: p.target || '', source: p.source }]);
+    dropProposed(p);
+  };
+  const decisions = useAuthed<Record<string, { choice: string }>>(id ? `/api/practitioner/decisions/${encodeURIComponent(id)}` : null);
+  const agenda = Object.entries(decisions.data ?? {}).filter(([, d]) => d.choice === 'Discuss at session').map(([m]) => m);
 
   const ready = drafts.filter((d) => d.body.trim());
   const canSend = (note.trim() || ready.length) && !sending;
@@ -138,6 +149,17 @@ export default function AfterPage() {
                   </div>
                 </div>
               ))}
+              {proposed.map((p) => (
+                <div key={p.key} style={{ margin: '8px 0', padding: '12px 14px', border: `1px dashed ${T.lime}`, borderRadius: 12 }}>
+                  <div style={{ fontSize: 14.5, fontWeight: 700 }}>{p.body}{p.target ? <span style={{ color: T.lime }}> · {p.target}</span> : null}</div>
+                  <div style={{ fontSize: 12, color: T.dim, marginTop: 2 }}>{SOURCE_LABEL[p.source] ?? p.source}</div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
+                    <Dot size={8} /><span style={{ fontSize: 12, color: T.muted, marginRight: 6 }}>Proposed · from your voice note · waiting for you</span>
+                    <button className="mc-press" onClick={() => acceptProposed(p)} style={{ borderRadius: 999, padding: '6px 13px', fontSize: 12, fontWeight: 800, cursor: 'pointer', fontFamily: 'inherit', background: T.lime, color: T.ink, border: `1px solid ${T.lime}` }}>Accept</button>
+                    <button className="mc-press" onClick={() => dropProposed(p)} style={{ borderRadius: 999, padding: '6px 13px', fontSize: 12, fontWeight: 800, cursor: 'pointer', fontFamily: 'inherit', background: 'transparent', color: T.text, border: `1px solid ${T.lineHi}` }}>Discard</button>
+                  </div>
+                </div>
+              ))}
               <button className="mc-press" onClick={() => setDrafts((ds) => [...ds, blank(Date.now())])}
                 style={{ display: 'inline-flex', alignItems: 'center', gap: 6, marginTop: 6, background: 'transparent', border: 0, color: T.lime, fontSize: 13, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit', padding: '6px 0' }}>
                 <Plus size={15} /> Add a line
@@ -153,13 +175,22 @@ export default function AfterPage() {
         }
         right={
           <>
-            <Card>
-              <Label style={{ marginBottom: 6 }}>What happens next</Label>
+            {agenda.length > 0 && (
+              <Card>
+                <Label color={T.lime} style={{ marginBottom: 6 }}>Your agenda for this session</Label>
+                {agenda.map((m) => (
+                  <div key={m} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 0', borderTop: `1px solid ${T.rowBorder}`, fontSize: 14 }}><Dot size={8} />{m}: discuss</div>
+                ))}
+                <div style={{ fontSize: 12, color: T.dim, marginTop: 6 }}>From your calls in Review.</div>
+              </Card>
+            )}
+            <Card style={{ background: T.agentSoft }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 9, marginBottom: 6 }}><Diamond /><Label color={T.agent}>When you send, MeO will</Label></div>
               <div style={{ fontSize: 13, color: T.muted, lineHeight: 1.6 }}>
-                {name === 'them' ? 'They see' : `${name} sees`} each line on their plan, in your words and under your name.
-                Their assistant explains the lines and never changes them; a change is yours to make.
-                Each line with a check is counted from their data, and a line well short over two weeks
-                moves them up your panel.
+                Put each line on {name === 'them' ? 'their' : `${name}'s`} plan, in your words and under your name.
+                Explain the lines when asked, and never change them: a change is yours to make.
+                Count each checked line from their data, and move them up your panel if a line is well short over two weeks.
+                Lines with no check are shown, not counted.
               </div>
             </Card>
             <Card>

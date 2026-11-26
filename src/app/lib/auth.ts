@@ -81,6 +81,17 @@ export function getIdToken(): string | null {
 }
 
 /** Cognito forgot-password URL (Hosted UI). */
+/** Cognito Hosted UI sign-up (email and password, verified by emailed code). */
+export function getSignupUrl(): string {
+  const params = new URLSearchParams({
+    client_id: CLIENT_ID,
+    response_type: 'code',
+    scope: 'openid email profile',
+    redirect_uri: REDIRECT_URI,
+  });
+  return `https://${COGNITO_DOMAIN}/signup?${params.toString()}`;
+}
+
 export function getForgotPasswordUrl(): string {
   const params = new URLSearchParams({
     client_id: CLIENT_ID,
