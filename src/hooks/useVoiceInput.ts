@@ -1,165 +1,176 @@
 'use client';
 
 /**
- * useVoiceInput — thin React hook over the Web Speech API
- * (SpeechRecognition). Browser-only, no backend dependency.
+ * useVoiceInput: dictation that works in every browser.
  *
- * Chromium-based browsers (Chrome, Edge, iOS Safari 14.5+) expose
- * SpeechRecognition under either the standard name or the webkit
- * prefix. Firefox does NOT implement it, and Safari's mobile support
- * can be patchy. `isSupported` tells the caller whether to render the
- * mic button at all.
+ * The browser records the microphone itself (Web Audio, no speech service),
+ * stops on a pause, and sends 16 kHz mono PCM to /api/voice/transcribe, where
+ * the backend transcribes it with AWS Transcribe (London). Browser speech
+ * recognition was dropped (2026-11-28) because it sends audio to the browser
+ * vendor's service, which Brave, Chromium and Firefox do not have.
  *
- * The hook appends interim + final transcripts to whatever the user
- * has already typed via the `onResult` callback, so dictation feels
- * like continuous input instead of overwriting the textarea.
+ * The transcript arrives once, as a final result, after the speaker stops:
+ * `onResult(text, true)`. `transcribing` is true while it is on its way and
+ * `level` (0 to 1) is the live microphone level for a meter.
+ *
+ * Errors are passed as translation keys (voice.*) so callers can localise them.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-
-type SpeechRecognitionResultLike = {
-  transcript: string;
-  isFinal: boolean;
-};
+import { apiFetch } from '@/app/lib/auth';
 
 interface UseVoiceInputOptions {
-  /** Fired with each interim or final transcript chunk. */
+  /** Fired with the transcript once the speaker stops (always final). */
   onResult: (transcript: string, isFinal: boolean) => void;
-  /** Fired if the browser raises a recognition error. */
+  /** Fired with a voice.* translation key or a message. */
   onError?: (message: string) => void;
-  /** Default: user's browser locale. Override for multilingual flows. */
+  /** BCP-47 tag, e.g. "en-GB", "ar-SA". Default: the browser's language. */
   lang?: string;
-  /** When true, keep listening between utterances. Default: false. */
+  /** Kept for compatibility; recording always ends on a pause. */
   continuous?: boolean;
 }
 
-export function useVoiceInput({ onResult, onError, lang, continuous = false }: UseVoiceInputOptions) {
-  const [listening, setListening] = useState(false);
-  const recognitionRef = useRef<any>(null);
-  const cachedLang = useRef<string | undefined>(lang);
+const RATE = 16000;
+const SPEECH_RMS = 0.015;      // above this counts as speaking
+const END_SILENCE_MS = 1400;   // a pause this long after speech ends the clip
+const NO_SPEECH_MS = 8000;     // give up if nothing is said
+const MAX_MS = 45000;          // hard cap per clip
 
-  // Whether the browser has SpeechRecognition at all.
+/** Average-downsample to 16 kHz and convert to 16-bit little-endian PCM. */
+function toPcm16(chunks: Float32Array[], from: number): ArrayBuffer {
+  const total = chunks.reduce((n, c) => n + c.length, 0);
+  const input = new Float32Array(total);
+  let o = 0;
+  for (const c of chunks) { input.set(c, o); o += c.length; }
+  const ratio = from / RATE;
+  const outLen = Math.floor(total / ratio);
+  const out = new DataView(new ArrayBuffer(outLen * 2));
+  for (let i = 0; i < outLen; i++) {
+    const a = Math.floor(i * ratio), b = Math.min(total, Math.floor((i + 1) * ratio));
+    let sum = 0;
+    for (let j = a; j < b; j++) sum += input[j];
+    const v = Math.max(-1, Math.min(1, sum / Math.max(1, b - a)));
+    out.setInt16(i * 2, v < 0 ? v * 0x8000 : v * 0x7fff, true);
+  }
+  return out.buffer;
+}
+
+export function useVoiceInput({ onResult, onError, lang }: UseVoiceInputOptions) {
+  const [listening, setListening] = useState(false);
+  const [transcribing, setTranscribing] = useState(false);
+  const [level, setLevel] = useState(0);
   const [isSupported, setIsSupported] = useState(false);
+
+  const rec = useRef<{
+    stream: MediaStream; ctx: AudioContext; proc: ScriptProcessorNode; chunks: Float32Array[];
+    started: number; lastVoice: number; spoke: boolean; done: boolean;
+  } | null>(null);
+  const cb = useRef({ onResult, onError, lang });
+  useEffect(() => { cb.current = { onResult, onError, lang }; }, [onResult, onError, lang]);
+
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    const impl =
-      (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-    setIsSupported(!!impl);
+    const AC = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    setIsSupported(typeof navigator.mediaDevices?.getUserMedia === 'function' && !!AC);
   }, []);
 
-  useEffect(() => {
-    cachedLang.current = lang;
-  }, [lang]);
+  const finish = useCallback(async () => {
+    const r = rec.current;
+    if (!r || r.done) return;
+    r.done = true;
+    rec.current = null;
+    try { r.proc.disconnect(); } catch {}
+    r.stream.getTracks().forEach((t) => t.stop());
+    const rate = r.ctx.sampleRate;
+    r.ctx.close().catch(() => {});
+    setListening(false);
+    setLevel(0);
+
+    const samples = r.chunks.reduce((n, c) => n + c.length, 0);
+    if (!r.spoke || samples < rate * 0.3) return;
+
+    setTranscribing(true);
+    try {
+      const body = toPcm16(r.chunks, rate);
+      const language = cb.current.lang || navigator.language || 'en-GB';
+      const res = await apiFetch(`/api/voice/transcribe?lang=${encodeURIComponent(language)}`, {
+        method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body,
+      });
+      if (!res.ok) throw new Error(String(res.status));
+      const { text } = await res.json();
+      if (text && text.trim()) cb.current.onResult(text.trim(), true);
+    } catch {
+      cb.current.onError?.('voice.transcribe_failed');
+    } finally {
+      setTranscribing(false);
+    }
+  }, []);
 
   const start = useCallback(async () => {
-    if (typeof window === 'undefined') return;
-    const impl =
-      (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-    if (!impl) {
-      // Pass a machine-readable error code prefix so consumers can
-      // localise the message via the translation catalog
-      // (voice.unsupported / voice.needs_https / voice.permission_denied
-      // / voice.no_mic / voice.network_required).
-      onError?.('voice.unsupported');
-      return;
-    }
+    if (typeof window === 'undefined' || rec.current) return;
     if (window.location.protocol !== 'https:' && window.location.hostname !== 'localhost') {
-      onError?.('voice.needs_https');
+      cb.current.onError?.('voice.needs_https');
+      return;
+    }
+    const AC = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (typeof navigator.mediaDevices?.getUserMedia !== 'function' || !AC) {
+      cb.current.onError?.('voice.unsupported');
+      return;
+    }
+    let stream: MediaStream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
+    } catch (e) {
+      const name = (e as { name?: string })?.name || '';
+      cb.current.onError?.(name === 'NotFoundError' || name === 'DevicesNotFoundError' ? 'voice.no_mic' : 'voice.permission_denied');
       return;
     }
 
-    // Explicit microphone permission prompt via getUserMedia — this
-    // gives a clearer error path than SpeechRecognition's silent
-    // `not-allowed` response. The user sees the browser's mic-permission
-    // dialog here; if they deny, we surface a specific message rather
-    // than a confusing silent failure. The stream is immediately
-    // released — SpeechRecognition opens its own audio capture.
-    try {
-      if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        stream.getTracks().forEach((t) => t.stop());
-      }
-    } catch (e: any) {
-      const name = e?.name || '';
-      if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
-        onError?.('voice.permission_denied');
-      } else if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
-        onError?.('voice.no_mic');
-      } else {
-        onError?.(e?.message || name || 'voice.permission_denied');
-      }
-      return;
-    }
+    const ctx = new AC();
+    const source = ctx.createMediaStreamSource(stream);
+    // ScriptProcessor is deprecated but runs everywhere without a separate
+    // worklet file; a clip is seconds long, so its main-thread cost is fine.
+    const proc = ctx.createScriptProcessor(4096, 1, 1);
+    const mute = ctx.createGain();
+    mute.gain.value = 0;
+    const now = performance.now();
+    const r = { stream, ctx, proc, chunks: [] as Float32Array[], started: now, lastVoice: now, spoke: false, done: false };
+    rec.current = r;
 
-    if (recognitionRef.current) {
-      try { recognitionRef.current.stop(); } catch {}
-    }
-
-    const rec = new impl();
-    rec.continuous = continuous;
-    rec.interimResults = true;
-    rec.lang = cachedLang.current || navigator.language || 'en-US';
-
-    rec.onresult = (event: any) => {
-      for (let i = event.resultIndex; i < event.results.length; i++) {
-        const r = event.results[i];
-        const first: SpeechRecognitionResultLike = { transcript: r[0].transcript, isFinal: r.isFinal };
-        onResult(first.transcript, first.isFinal);
+    proc.onaudioprocess = (ev) => {
+      if (r.done) return;
+      const data = new Float32Array(ev.inputBuffer.getChannelData(0));
+      r.chunks.push(data);
+      let sq = 0;
+      for (let i = 0; i < data.length; i++) sq += data[i] * data[i];
+      const rms = Math.sqrt(sq / data.length);
+      setLevel(Math.min(1, rms * 12));
+      const t = performance.now();
+      if (rms > SPEECH_RMS) { r.spoke = true; r.lastVoice = t; }
+      if ((r.spoke && t - r.lastVoice > END_SILENCE_MS) || (!r.spoke && t - r.started > NO_SPEECH_MS) || t - r.started > MAX_MS) {
+        finish();
       }
     };
+    source.connect(proc);
+    proc.connect(mute);
+    mute.connect(ctx.destination);
+    if (ctx.state === 'suspended') await ctx.resume().catch(() => {});
+    setListening(true);
+  }, [finish]);
 
-    rec.onerror = (event: any) => {
-      const err = event.error;
-      // Map browser error codes to our translation keys so the
-      // ChatPanel's onError callback can surface a localised toast.
-      const map: Record<string, string> = {
-        'not-allowed': 'voice.permission_denied',
-        'service-not-allowed': 'voice.permission_denied',
-        'network': 'voice.network_required',
-        'audio-capture': 'voice.no_mic',
-      };
-      if (err && err !== 'no-speech' && err !== 'aborted') {
-        onError?.(map[err] || err);
-      }
-      setListening(false);
-    };
+  const stop = useCallback(() => { finish(); }, [finish]);
+  const toggle = useCallback(() => { if (rec.current) finish(); else start(); }, [finish, start]);
 
-    rec.onend = () => {
-      setListening(false);
-      recognitionRef.current = null;
-    };
-
-    recognitionRef.current = rec;
-    try {
-      rec.start();
-      setListening(true);
-    } catch (e: any) {
-      onError?.(e?.message || 'Failed to start voice input');
-      setListening(false);
-    }
-  }, [continuous, onError, onResult]);
-
-  const stop = useCallback(() => {
-    if (recognitionRef.current) {
-      try { recognitionRef.current.stop(); } catch {}
-    }
-    setListening(false);
+  // Don't leave the mic hot when the screen goes away.
+  useEffect(() => () => {
+    const r = rec.current;
+    if (!r) return;
+    r.done = true;
+    try { r.proc.disconnect(); } catch {}
+    r.stream.getTracks().forEach((t) => t.stop());
+    r.ctx.close().catch(() => {});
   }, []);
 
-  const toggle = useCallback(() => {
-    if (listening) stop();
-    else start();
-  }, [listening, start, stop]);
-
-  // Cleanup on unmount — don't leave the mic hot.
-  useEffect(() => {
-    return () => {
-      if (recognitionRef.current) {
-        try { recognitionRef.current.stop(); } catch {}
-      }
-    };
-  }, []);
-
-  return { listening, start, stop, toggle, isSupported };
+  return { listening, transcribing, level, start, stop, toggle, isSupported };
 }
 
 export default useVoiceInput;

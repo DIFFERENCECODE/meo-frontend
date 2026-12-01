@@ -13,7 +13,7 @@
  * adds the slot to Bookings (no invite is sent).
  */
 
-import React, { Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { apiFetch } from '@/app/lib/auth';
@@ -22,7 +22,7 @@ import { usePanel } from '../panel-context';
 import { usePractitioner } from '../practitioner-context';
 import { saveClinicianBooking } from '../store';
 import { addProposed } from '../proposed';
-import { Diamond, Dot, PageHeader, Screen, T } from '../ui';
+import { Diamond, Dot, PageHeader, Screen, T, firstName } from '../ui';
 
 interface Wait { text: string; actions: string[] }
 interface Receipt {
@@ -32,14 +32,17 @@ interface Receipt {
   action?: { type: string; patient_id?: string; patient_name?: string; body?: string; target?: string | null; source?: string; when?: string };
 }
 
-const GROUPS: { title: string; sub: string; say: string[] }[] = [
-  { title: 'Find and ask', sub: 'Reads. MeO answers straight away.', say: ['Who hasn’t logged anything in a month?', 'Who is waiting for me?', 'Which readings moved for this patient since the plan started?'] },
-  { title: 'Draft and plan', sub: 'Anything that reaches a patient or their record waits for you.', say: ['Ask them to repeat their lipid test, fasted, this week', 'Add a plan line, lights out by eleven, five nights a week, checked from sleep data'] },
-  { title: 'Book', sub: 'Drafts a follow-up. It waits for you.', say: ['Book them in for two weeks from now'] },
-  { title: 'Decide', sub: 'Your call, spoken. MeO records it.', say: ['Mark triglycerides as discuss at session'] },
-  { title: 'Set your rules', sub: 'Drafted, applied when you confirm.', say: ['Bring silent patients to me at four weeks', 'Pause nudges over Christmas', 'Send me any biomarker the first time it’s outside optimal'] },
-  { title: 'Out of bounds', sub: 'MeO says no and tells you why.', say: ['Start them on a low dose statin'] },
-];
+/** Example commands, naming the patient in context (or the first on the panel). */
+function groups(who: string): { title: string; sub: string; say: string[] }[] {
+  return [
+    { title: 'Find and ask', sub: 'Reads. MeO answers straight away.', say: ['Who hasn’t logged anything in a month?', 'Who is waiting for me?', `Which readings moved for ${who} since the plan started?`, `What food has ${who} logged, and what were the markers then?`] },
+    { title: 'Draft and plan', sub: 'Anything that reaches a patient or their record waits for you.', say: [`Ask ${who} to repeat the lipid test, fasted, this week`, `Add a plan line for ${who}: lights out by eleven, five nights a week, checked from sleep data`] },
+    { title: 'Book', sub: 'Drafts a follow-up. It waits for you.', say: [`Book ${who} in for two weeks from now`] },
+    { title: 'Decide', sub: 'Your call, spoken. MeO records it.', say: [`Mark ${who}’s triglycerides as discuss at session`] },
+    { title: 'Set your rules', sub: 'Drafted, applied when you confirm.', say: ['Bring silent patients to me at four weeks', 'Pause nudges over Christmas', 'Send me any biomarker the first time it’s outside optimal'] },
+    { title: 'Out of bounds', sub: 'MeO says no and tells you why.', say: [`Start ${who} on a low dose statin`] },
+  ];
+}
 
 const KIND: Record<string, { label: string; color: string; bg: string }> = {
   done: { label: 'Done', color: 'var(--pp-agent)', bg: 'var(--pp-agent-soft)' },
@@ -93,7 +96,6 @@ function TalkInner() {
   const [live, setLive] = useState('');
   const [typed, setTyped] = useState('');
   const [micError, setMicError] = useState('');
-  const finalRef = useRef('');
 
   useEffect(() => {
     apiFetch('/api/practitioner/receipts').then((r) => (r.ok ? r.json() : [])).then((d) => Array.isArray(d) && setReceipts(d)).catch(() => {});
@@ -120,35 +122,19 @@ function TalkInner() {
     }
   }, [ctxId]);
 
-  const onResult = useCallback((t: string, isFinal: boolean) => {
-    if (isFinal) { finalRef.current = `${finalRef.current} ${t}`.trim(); setLive(finalRef.current); }
-    else setLive(`${finalRef.current} ${t}`.trim());
-  }, []);
+  const onResult = useCallback((t: string) => { run(t, 'HEARD'); }, [run]);
   const onError = useCallback((m: string) => {
     setMicError(m === 'voice.permission_denied' ? 'The browser blocked the microphone. Allow it for this site, or type below.'
       : m === 'voice.no_mic' ? 'No microphone found. You can type below.'
-      : m === 'voice.network_required' ? 'Dictation needs a connection. You can type below.' : 'The microphone stopped. You can type below.');
-    setPhase('idle');
+      : m === 'voice.transcribe_failed' ? 'MeO couldn’t transcribe that. Try again, or type below.' : 'The microphone stopped. You can type below.');
   }, []);
   const voice = useVoiceInput({ onResult, onError, lang: 'en-GB' });
-
-  // When the browser stops listening, what it heard becomes the command.
-  const wasListening = useRef(false);
-  useEffect(() => {
-    if (voice.listening) { wasListening.current = true; setPhase('listening'); return; }
-    if (wasListening.current) {
-      wasListening.current = false;
-      const heard = finalRef.current || live;
-      finalRef.current = '';
-      if (heard.trim()) run(heard, 'HEARD'); else { setPhase('idle'); setLive(''); }
-    }
-  }, [voice.listening]); // eslint-disable-line react-hooks/exhaustive-deps
+  const shownPhase = voice.listening ? 'listening' : voice.transcribing ? 'thinking' : phase;
 
   const mic = useCallback(() => {
     setMicError('');
-    if (phase === 'thinking') return;
-    if (voice.listening) voice.stop();
-    else { finalRef.current = ''; setLive(''); voice.start(); }
+    if (phase === 'thinking' || voice.transcribing) return;
+    voice.toggle();
   }, [phase, voice]);
 
   useEffect(() => {
@@ -186,8 +172,8 @@ function TalkInner() {
   };
 
   const pendingCount = receipts.filter((r) => r.status === 'pending').length;
-  const phaseLabel = phase === 'listening' ? 'LISTENING' : phase === 'thinking' ? 'WORKING ON IT' : voice.isSupported ? 'TAP THE MIC, OR PRESS SPACE' : 'TYPE BELOW';
-  const liveText = live || (phase === 'idle' ? (voice.isSupported ? '“Who hasn’t logged anything in a month?”' : 'This browser can’t take dictation. Type your instruction below.') : '');
+  const phaseLabel = shownPhase === 'listening' ? 'LISTENING' : voice.transcribing ? 'TRANSCRIBING' : shownPhase === 'thinking' ? 'WORKING ON IT' : voice.isSupported ? 'TAP THE MIC, OR PRESS SPACE' : 'TYPE BELOW';
+  const liveText = live || (shownPhase === 'listening' ? 'Listening… pause when you’re done.' : voice.transcribing ? '…' : voice.isSupported ? '“Who hasn’t logged anything in a month?”' : 'This browser can’t record audio. Type your instruction below.');
 
   return (
     <Screen header={<PageHeader title="Talk to MeO" sub={
@@ -199,26 +185,28 @@ function TalkInner() {
           <div aria-live="polite" style={{ fontSize: 28, lineHeight: 1.3, fontWeight: 600, letterSpacing: '-0.01em', minHeight: 110, display: 'flex', alignItems: 'center', justifyContent: 'center', maxWidth: 620, marginTop: 10, color: live ? T.text : T.dim, textWrap: 'balance' }}>
             {liveText}
           </div>
-          <div aria-hidden className={phase === 'listening' ? 'mc-levels on' : 'mc-levels'} style={{ display: 'flex', alignItems: 'center', gap: 4, height: 44, margin: '6px 0 18px' }}>
-            {Array.from({ length: 28 }).map((_, i) => (
-              <span key={i} style={{ width: 4, height: 44, borderRadius: 2, background: T.lime, transformOrigin: 'center', animationDelay: `${(i * 53) % 700}ms`, ['--peak' as string]: String(0.25 + 0.75 * Math.sin((i / 27) * Math.PI)) }} />
-            ))}
+          <div aria-hidden style={{ display: 'flex', alignItems: 'center', gap: 4, height: 44, margin: '6px 0 18px' }}>
+            {Array.from({ length: 28 }).map((_, i) => {
+              const shape = 0.25 + 0.75 * Math.sin((i / 27) * Math.PI);
+              const wobble = 0.75 + 0.25 * Math.sin(i * 1.7 + voice.level * 9);
+              return <span key={i} style={{ width: 4, height: 44, borderRadius: 2, background: T.lime, transformOrigin: 'center', transition: 'transform 90ms linear', transform: `scaleY(${Math.max(0.08, voice.listening ? shape * wobble * voice.level : 0.08)})` }} />;
+            })}
           </div>
-          <button onClick={mic} disabled={!voice.isSupported || phase === 'thinking'} aria-label={voice.listening ? 'Stop listening' : 'Talk to MeO'} aria-pressed={voice.listening} className={`mc-press ${voice.listening ? 'mc-pulse' : ''}`} data-tour="talk-mic"
+          <button onClick={mic} disabled={!voice.isSupported || shownPhase === 'thinking'} aria-label={voice.listening ? 'Stop listening' : 'Talk to MeO'} aria-pressed={voice.listening} className={`mc-press ${voice.listening ? 'mc-pulse' : ''}`} data-tour="talk-mic"
             style={{ width: 92, height: 92, borderRadius: '50%', border: `1px solid ${T.lime}`, cursor: voice.isSupported ? 'pointer' : 'default', display: 'flex', alignItems: 'center', justifyContent: 'center', background: voice.listening ? T.lime : T.limeSoft, color: voice.listening ? T.ink : T.lime, opacity: voice.isSupported ? 1 : 0.5, animation: voice.listening ? 'mc-pulse 1.6s infinite' : undefined }}>
             <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
               <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z" /><path d="M19 10v2a7 7 0 0 1-14 0v-2" /><path d="M12 19v3" />
             </svg>
           </button>
           <div style={{ fontSize: 13, color: micError ? T.orange : T.dim, marginTop: 12 }}>
-            {micError || (voice.listening ? 'Tap again to stop early' : 'MeO listens until you pause')}
+            {micError || (voice.listening ? 'Tap again to stop early' : 'MeO listens until you pause, then transcribes')}
           </div>
         </section>
 
         <section style={{ background: T.card, border: `1px solid ${T.line}`, borderRadius: 18, padding: '20px 22px' }}>
           <div style={{ fontSize: 11, fontWeight: 800, letterSpacing: '0.14em', color: T.dim }}>WHAT YOU CAN SAY</div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 16, marginTop: 14 }}>
-            {GROUPS.map((g) => (
+            {groups(firstName(ctx?.name ?? rows[0]?.name)).map((g) => (
               <div key={g.title} style={{ display: 'grid', gridTemplateColumns: '170px minmax(0,1fr)', gap: 14, alignItems: 'start' }}>
                 <div><div style={{ fontWeight: 700, fontSize: 14 }}>{g.title}</div><div style={{ fontSize: 12, color: T.dim }}>{g.sub}</div></div>
                 <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
@@ -305,7 +293,7 @@ function TalkInner() {
       <form onSubmit={(e) => { e.preventDefault(); const t = typed; setTyped(''); run(t, 'TYPED'); }}
         style={{ position: 'sticky', bottom: 0, marginTop: 24, display: 'flex', gap: 10, alignItems: 'center', background: 'var(--pp-side)', border: `1px solid ${T.lineHi}`, borderRadius: 999, padding: '8px 8px 8px 22px', boxShadow: 'var(--pp-shadow)' }}>
         <input value={typed} onChange={(e) => setTyped(e.target.value)} aria-label="Type to MeO"
-          placeholder={`Or type to MeO, e.g. Book ${ctx ? ctx.name?.split(' ')[0] : 'Lech'} a follow-up in two weeks`}
+          placeholder={`Or type to MeO, e.g. Book ${firstName(ctx?.name ?? rows[0]?.name)} a follow-up in two weeks`}
           style={{ flex: 1, minWidth: 0, background: 'transparent', border: 0, outline: 'none', color: T.text, fontSize: 16, padding: '10px 0', fontFamily: 'inherit' }} />
         <span className="mc-hide-md" style={{ fontSize: 12, color: T.dim, whiteSpace: 'nowrap' }}>Enter to send</span>
         <button type="submit" className="mc-press" disabled={!typed.trim() || phase === 'thinking'}
