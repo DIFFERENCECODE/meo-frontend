@@ -117,6 +117,10 @@ export default function RootLayout({
             TLS handshake is paid for once, then the stylesheet
             request is fast. Mirrors the marketing landing page's
             font setup for cross-property typographic consistency. */}
+        {/* Instrument Sans: the patient v2 face (2026-11-30). */}
+        <link rel="preconnect" href="https://fonts.googleapis.com" />
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&display=swap" />
         <link rel="preconnect" href="https://api.fontshare.com" crossOrigin="anonymous" />
         <link rel="preconnect" href="https://cdn.fontshare.com" crossOrigin="anonymous" />
         <link

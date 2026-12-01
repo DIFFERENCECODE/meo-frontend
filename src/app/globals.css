@@ -126,8 +126,8 @@
      slow or blocked they degrade to a real serif rather than a
      system sans — same graceful-fallback behaviour the marketing
      landing page has. */
-  --font-sans: "Cabinet Grotesk", var(--font-geist-sans, ui-sans-serif), system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  --font-serif: "Cabinet Grotesk", "Iowan Old Style", Georgia, "Times New Roman", serif;
+  --font-sans: "Instrument Sans", "Cabinet Grotesk", var(--font-geist-sans, ui-sans-serif), system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-serif: "Instrument Sans", "Cabinet Grotesk", system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-mono: var(--font-geist-mono, ui-monospace, monospace);
 
   --color-background: var(--background);
@@ -799,27 +799,29 @@ html {
   --foreground: #173a2e;
 }
 .dark {
-  --mc-fg-rgb: 255, 255, 255;
-  --mc-text: #ffffff;
-  --mc-ground: linear-gradient(140deg, #1a3a3a 0%, #264545 55%, #2a5555 100%);
-  --mc-ground-solid: #1a3a3a;
-  --mc-card: rgba(40, 70, 70, 0.82);
-  --mc-card-solid: #284646;
-  --mc-card-soft: rgba(40, 70, 70, 0.5);
-  --mc-sidebar: rgba(16, 38, 38, 0.72);
-  --mc-rail: rgba(16, 38, 38, 0.45);
-  --mc-sheet: rgba(22, 48, 48, 0.9);
-  --mc-accent: #a4d65e;
-  --mc-accent-rgb: 164, 214, 94;
-  --mc-on-accent: #1a3a3a;
-  --mc-amber: #eab839;
-  --mc-orange: #f97316;
-  --mc-blue: #7cc5d8;
+  /* Patient v2 palette (design_handoff_meo_patient_v2, 2026-11-30). The
+     practitioner portal overrides these on .mc-portal. */
+  --mc-fg-rgb: 238, 244, 240;
+  --mc-text: #eef4f0;
+  --mc-ground: linear-gradient(165deg, #1d3732 0%, #22433d 55%, #1e3934 100%);
+  --mc-ground-solid: #1f3b36;
+  --mc-card: #25463f;
+  --mc-card-solid: #25463f;
+  --mc-card-soft: rgba(37, 70, 63, 0.6);
+  --mc-sidebar: #1a2f2b;
+  --mc-rail: #1a2f2b;
+  --mc-sheet: rgba(29, 54, 50, 0.97);
+  --mc-accent: #a6d65a;
+  --mc-accent-rgb: 166, 214, 90;
+  --mc-on-accent: #15291c;
+  --mc-amber: #e3b64a;
+  --mc-orange: #f28c3b;
+  --mc-blue: #63bccb;
   --mc-red: #ef4444;
-  --mc-input: rgba(0, 0, 0, 0.26);
-  --mc-input-soft: rgba(0, 0, 0, 0.18);
-  --background: #2C5858;
-  --foreground: #ffffff;
+  --mc-input: #1d3632;
+  --mc-input-soft: #1d3632;
+  --background: #1f3b36;
+  --foreground: #eef4f0;
 }
 
 /* ── Practitioner portal v2 (Claude Design handoff, 2026-11-26) ───────────────

@@ -2,7 +2,7 @@
 
 import React from 'react';
 import { AppShell } from '@/components/layout/AppShell';
-import { GuidedTest } from '@/components/protocol/GuidedTest';
+import { GuidedTestV2 } from '@/components/protocol/GuidedTestV2';
 
 /**
  * The guided test gets a path of its own rather than a flag on the record
@@ -18,7 +18,7 @@ import { GuidedTest } from '@/components/protocol/GuidedTest';
 export default function TestPage() {
   return (
     <AppShell askPlaceholder="Ask MeO about this step…">
-      <GuidedTest />
+      <GuidedTestV2 />
     </AppShell>
   );
 }

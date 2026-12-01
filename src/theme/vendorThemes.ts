@@ -102,38 +102,37 @@ export const meterbolicTheme: VendorTheme = {
     chartSecondary: '#c2410c',
     chartTertiary: '#3f7d1c',
   },
-  // Dark mode: the storyboard's teal, the default (2026-10-17).
+  // Dark mode: patient v2 palette (design_handoff_meo_patient_v2, 2026-11-30).
   darkColors: {
-    primary: '#a4d65e',
-    primaryHover: '#8bc34a',
-    primaryForeground: '#1a3a3a',
-    
-    background: '#1a3a3a',
-    backgroundGradientStart: '#1a3a3a',
-    backgroundGradientMid: '#264545',
-    backgroundGradientEnd: '#2a5555',
-    
-    card: 'rgba(40, 70, 70, 0.82)',
-    cardHover: 'rgba(50, 80, 80, 0.9)',
-    cardBorder: 'rgba(255, 255, 255, 0.12)',
-    
-    foreground: '#ffffff',
-    // White text throughout (2026-10-17); emphasis by weight, not grey.
-    muted: '#ffffff',
-    mutedDim: '#ffffff',
-    caution: '#eab839',
-    device: '#7cc5d8',
-    
-    accent: 'rgba(164, 214, 94, 0.15)',
-    accentHover: 'rgba(164, 214, 94, 0.25)',
-    
-    success: '#22c55e',
-    warning: '#f97316',
+    primary: '#a6d65a',
+    primaryHover: '#b7e06f',
+    primaryForeground: '#15291c',
+
+    background: '#1f3b36',
+    backgroundGradientStart: '#1d3732',
+    backgroundGradientMid: '#22433d',
+    backgroundGradientEnd: '#1e3934',
+
+    card: '#25463f',
+    cardHover: '#2c4c46',
+    cardBorder: '#36574f',
+
+    foreground: '#eef4f0',
+    muted: '#b3c4bd',
+    mutedDim: '#8ea59d',
+    caution: '#e3b64a',
+    device: '#63bccb',
+
+    accent: 'rgba(166, 214, 90, 0.15)',
+    accentHover: 'rgba(166, 214, 90, 0.25)',
+
+    success: '#a6d65a',
+    warning: '#f28c3b',
     error: '#ef4444',
-    
-    chartPrimary: '#a4d65e',
-    chartSecondary: '#f97316',
-    chartTertiary: '#a4d65e',
+
+    chartPrimary: '#a6d65a',
+    chartSecondary: '#f28c3b',
+    chartTertiary: '#a6d65a',
   },
   cssVariables: {
     '--vendor-primary': '#a4d65e',
