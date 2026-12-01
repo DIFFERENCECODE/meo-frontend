@@ -138,7 +138,7 @@ export function RecordV2() {
       right={<Btn primary href="/test">Take a reading</Btn>}
     >
       {/* Biological Age Score */}
-      <section className="v2-2col">
+      <section data-tour="bas" className="v2-2col">
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
           <Label>Biological age score</Label>
           {shown ? (
@@ -173,7 +173,7 @@ export function RecordV2() {
 
       {/* Latest reading against optimal */}
       {latest && (
-        <section>
+        <section data-tour="latest">
           <Label>Your latest reading</Label>
           <h2 style={{ margin: '6px 0 12px', fontSize: 24, fontWeight: 600 }}>Against your optimal ranges</h2>
           {MARKERS.map((m) => {
@@ -213,7 +213,7 @@ export function RecordV2() {
       )}
 
       {/* Next for you */}
-      <section>
+      <section data-tour="next">
         <Label color={C.lime}>Next for you</Label>
         <Row style={{ marginTop: 12, display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
           <Glyph kind="todo" />
@@ -256,7 +256,7 @@ export function RecordV2() {
       )}
 
       {/* Typed by you · Latest from your practitioner */}
-      <section className="v2-2col">
+      <section data-tour="typed" className="v2-2col">
         <div>
           <Label>Typed by you</Label>
           <div style={{ marginTop: 12 }}>

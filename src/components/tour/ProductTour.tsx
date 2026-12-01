@@ -8,7 +8,8 @@ import { MEO_TOUR_STEPS } from './tourSteps';
 
 interface ProductTourProps {
   run: boolean;
-  onFinish: () => void;
+  /** Called with 'skipped' when the person skips, else 'finished'. */
+  onFinish: (status?: 'finished' | 'skipped') => void;
   /** Defaults to the chat tour; screen tours pass their own. */
   steps?: Step[];
   /** Fixed-layout screens (the practitioner portal) pass false: scrolling the page shifts the shell. */
@@ -21,7 +22,7 @@ export function ProductTour({ run, onFinish, steps = MEO_TOUR_STEPS, scroll = tr
   const handleEvent = useCallback((data: EventData, _controls: Controls) => {
     const { status } = data;
     if (status === STATUS.FINISHED || status === STATUS.SKIPPED) {
-      onFinish();
+      onFinish(status === STATUS.SKIPPED ? 'skipped' : 'finished');
     }
   }, [onFinish]);
 

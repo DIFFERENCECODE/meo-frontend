@@ -65,7 +65,7 @@ function PlanGrid({ lines }: { lines: Note[] }) {
   const anyMarks = any.size > 0;
 
   return (
-    <section style={card}>
+    <section style={card} data-tour="between-plan">
       <div style={{ display: 'flex', alignItems: 'flex-end', gap: 16, flexWrap: 'wrap' }}>
         <div style={{ flex: 1, minWidth: 260 }}>
           <h3 style={h3}>Your plan since last time</h3>
@@ -231,7 +231,7 @@ function BloodsBesideLifestyle({ id, lines }: { id: string; lines: Note[] }) {
 
   const ticks = [0, 5, 10, 15, W - 1];
   return (
-    <section id="bloods" style={{ ...card, border: `1px solid ${T.lineHi}`, scrollMarginTop: 24 }}>
+    <section id="bloods" data-tour="between-bloods" style={{ ...card, border: `1px solid ${T.lineHi}`, scrollMarginTop: 24 }}>
       <div style={{ display: 'flex', alignItems: 'flex-end', gap: 16, flexWrap: 'wrap' }}>
         <div style={{ flex: 1, minWidth: 280 }}>
           <h3 style={h3}>Bloods beside lifestyle</h3>
@@ -402,7 +402,7 @@ function Timeline({ id, name, events, sessionDate }: { id: string; name: string;
     </div>
   );
   return (
-    <section style={{ maxWidth: 860 }}>
+    <section style={{ maxWidth: 860 }} data-tour="between-timeline">
       <h3 style={h3}>Everything that happened, newest first</h3>
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 12 }}>
         {(['all', 'pt', 'meo', 'you'] as const).map((k) => (

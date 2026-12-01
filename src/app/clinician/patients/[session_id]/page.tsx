@@ -108,7 +108,7 @@ export default function BriefPage() {
     <Screen header={<PatientHeader id={id} title="Brief" sub={(n) => `${n} · what happened since the plan`} />}
       ask={<PatientAsk id={id} example="what changed after the last session?" />}>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(min(100%,300px),1fr))', gap: 40, alignItems: 'start' }}>
-        <article style={{ maxWidth: 700 }}>
+        <article style={{ maxWidth: 700 }} data-tour="brief-lead">
           <div style={{ fontSize: 11, fontWeight: 800, letterSpacing: '.14em', color: T.lime }}>BRIEF · WHAT HAPPENED{start ? ` SINCE ${fmtDay(start).toUpperCase()}` : ''}</div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: T.agent, marginTop: 8 }}><Diamond size={7} />Written by MeO from the record{writtenAt ? ` at ${writtenAt}` : ''}. No value was inferred by a model.</div>
           {between.loading && !b ? (
@@ -129,7 +129,7 @@ export default function BriefPage() {
                 </Link>
               )}
 
-              <h3 style={h3}>Questions only you can ask</h3>
+              <h3 style={h3} data-tour="brief-questions">Questions only you can ask</h3>
               <ol style={{ margin: 0, paddingLeft: 22, display: 'flex', flexDirection: 'column', gap: 12, fontSize: 17, lineHeight: 1.55 }}>
                 {questions.map((x) => <li key={x}>{x}</li>)}
               </ol>
@@ -169,7 +169,7 @@ export default function BriefPage() {
             </>
           )}
         </article>
-        <aside style={{ display: 'flex', flexDirection: 'column', gap: 16, position: 'sticky', top: 24 }}>
+        <aside data-tour="brief-aside" style={{ display: 'flex', flexDirection: 'column', gap: 16, position: 'sticky', top: 24 }}>
           <ProvenanceCard between={b} />
           <ProfileToggle patientId={id} />
           <CantTellCard between={b} name={name === 'them' ? 'they' : name} />

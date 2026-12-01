@@ -147,14 +147,14 @@ export default function AfterPage() {
             <div style={{ fontSize: 24, fontWeight: 800, letterSpacing: '-0.01em', marginTop: 8 }}>Your words, and the lines MeO will hold {who} to</div>
           </div>
 
-          <section style={card}>
+          <section style={card} data-tour="after-note">
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 11, fontWeight: 800, letterSpacing: '.14em', color: T.lime }}><Dot size={8} />YOUR NOTE TO {who.toUpperCase()}</div>
             <textarea value={note} onChange={(e) => setNote(e.target.value)} aria-label={`Your note to ${who}`}
               placeholder={`In your words. ${who === 'them' ? 'They see' : `${who} sees`} it exactly as written, with your name on it. MeO doesn't write or edit this.`}
               style={{ ...field, width: '100%', boxSizing: 'border-box', minHeight: 120, marginTop: 12, borderRadius: 12, padding: '14px 16px', fontSize: 16, lineHeight: 1.55, resize: 'vertical' }} />
           </section>
 
-          <section style={card}>
+          <section style={card} data-tour="after-lines">
             <div style={{ fontSize: 11, fontWeight: 800, letterSpacing: '.14em', color: T.dim }}>PLAN LINES</div>
             <div style={{ fontSize: 14, color: T.muted, marginTop: 4 }}>One line per habit, each with what checks it so the line can report how it’s going.</div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 14 }}>
@@ -196,7 +196,7 @@ export default function AfterPage() {
                 );
               })}
             </div>
-            <div style={{ borderTop: `1px solid ${T.line}`, marginTop: 16, paddingTop: 16 }}>
+            <div data-tour="after-add" style={{ borderTop: `1px solid ${T.line}`, marginTop: 16, paddingTop: 16 }}>
               <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0,1.6fr) minmax(0,1fr) auto', gap: 8 }}>
                 <input value={nlText} onChange={(e) => setNlText(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && addLine()} placeholder="New line, e.g. Dinner before 21:00" aria-label="New plan line" style={field} />
                 <input value={nlFreq} onChange={(e) => setNlFreq(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && addLine()} placeholder="4 nights a week" aria-label="How often" style={field} />
@@ -232,7 +232,7 @@ export default function AfterPage() {
           </div>
         </div>
 
-        <aside style={{ background: T.agentSoft, border: `1px solid ${T.line}`, borderRadius: 16, padding: '20px 22px', position: 'sticky', top: 24 }}>
+        <aside data-tour="after-willdo" style={{ background: T.agentSoft, border: `1px solid ${T.line}`, borderRadius: 16, padding: '20px 22px', position: 'sticky', top: 24 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 9, fontSize: 11, fontWeight: 800, letterSpacing: '.14em', color: T.agent }}><Diamond size={8} />{sentAt ? 'MEO IS NOW' : 'WHEN YOU SEND, MEO WILL'}</div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 14 }}>
             {willDo.length === 0 && <div style={{ fontSize: 14, color: T.muted }}>Pass your note on, exactly as written. With no plan lines, there is nothing to check.</div>}

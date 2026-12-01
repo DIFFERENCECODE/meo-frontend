@@ -27,7 +27,7 @@ export function PlanV2() {
 
   return (
     <Page title="My plan" sub={plan.length ? `What ${dr} asked you to do, in their words, with how each line is going.` : `When ${dr} adds lines to your plan after a session, they appear here with how each one is going.`}>
-      <section>
+      <section data-tour="plan-lines">
         {notes.loading && !notes.data && <p style={{ color: C.mut }}>Reading your plan…</p>}
         {plan.map((p) => {
           const isOpen = open === p.id;

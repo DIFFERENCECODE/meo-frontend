@@ -26,7 +26,7 @@ export function ConnectorsV2() {
 
   return (
     <Page title="Connectors" sub={`Where your data comes from. ${live ? `${live} source${live === 1 ? ' is' : 's are'} sending data.` : 'Nothing has arrived yet.'} Turning a source off stops new data only; what’s already on your record stays.`}>
-      <section>
+      <section data-tour="connectors-list">
         {loading && !data && <p style={{ color: C.mut }}>Checking your sources…</p>}
         {sources.map((s) => {
           const st = STATE[s.status] ?? STATE.available;
@@ -47,7 +47,7 @@ export function ConnectorsV2() {
           );
         })}
       </section>
-      <section className="v2-2col">
+      <section data-tour="connectors-sharing" className="v2-2col">
         <div>
           <Label>Who sees this</Label>
           <p style={{ fontSize: 15, lineHeight: 1.55, color: C.body, marginTop: 10 }}>{data?.sharing_note || `Your readings are shared with ${dr}. Sleep, steps and meals are separate, and off until you turn sharing on in the phone app.`}</p>

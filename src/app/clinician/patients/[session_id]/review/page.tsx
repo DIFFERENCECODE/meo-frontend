@@ -125,7 +125,7 @@ export default function ReviewPage() {
           </div>
           <div style={{ color: T.muted, fontSize: 14, marginTop: 2 }}>Checked against your escalation rules in plain code, with no model involved. Optimal ranges are from Truth Engine, not lab-normal.</div>
         </div>
-        <div role="tablist" aria-label="Markers shown" style={{ display: 'flex', gap: 4, padding: 4, border: `1px solid ${T.lineHi}`, borderRadius: 999 }}>
+        <div role="tablist" aria-label="Markers shown" data-tour="review-views" style={{ display: 'flex', gap: 4, padding: 4, border: `1px solid ${T.lineHi}`, borderRadius: 999 }}>
           {([['meter', `Meterbolic markers · ${meter.length}`], ['lab', `Lab & practice markers · ${labs.length}`]] as [View, string][]).map(([k, l]) => (
             <button key={k} role="tab" aria-selected={view === k} className="mc-press" onClick={() => { setView(k); setOpen(null); }}
               style={{ border: 0, borderRadius: 999, padding: '8px 16px', fontSize: 13, fontWeight: 800, cursor: 'pointer', whiteSpace: 'nowrap', fontFamily: 'inherit', background: view === k ? T.lime : 'transparent', color: view === k ? T.ink : T.muted }}>
@@ -143,10 +143,10 @@ export default function ReviewPage() {
             {latestPt && <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}><span style={{ width: 12, height: 12, borderRadius: '50%', background: T.orange }} />Latest · {CAPTURE[latestPt.captured_by || ''] || 'meter'}, {fmtDay(latestPt.date)}</span>}
             <span style={{ color: T.text, fontWeight: 600 }}>Tap a marker to see its trend</span>
           </div>
-          <div style={{ background: T.card, border: `1px solid ${T.lineHi}`, borderRadius: 18, marginTop: 12, overflowX: 'auto' }}>
+          <div data-tour="review-table" style={{ background: T.card, border: `1px solid ${T.lineHi}`, borderRadius: 18, marginTop: 12, overflowX: 'auto' }}>
             <div style={{ minWidth: 1040 }}>
               <div style={{ display: 'grid', gridTemplateColumns: '170px 110px minmax(200px,1fr) 240px 270px', gap: 20, padding: '14px 22px', borderBottom: `1px solid ${T.lineHi}`, ...eyebrow }}>
-                <span>MARKER</span><span>LATEST</span><span>AGAINST OPTIMAL</span><span>YOUR RULE</span><span>YOUR CALL</span>
+                <span>MARKER</span><span>LATEST</span><span>AGAINST OPTIMAL</span><span data-tour="review-rule">YOUR RULE</span><span data-tour="review-call">YOUR CALL</span>
               </div>
               {meter.length === 0 && <div style={{ padding: '18px 22px', color: T.muted }}>{record.loading ? 'Reading the record…' : 'No meter readings on file yet.'}</div>}
               {meter.map((j) => {
@@ -203,7 +203,7 @@ export default function ReviewPage() {
           </div>
 
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(min(100%,380px),1fr))', gap: 18, marginTop: 18 }}>
-            <div style={{ background: T.card, border: `1px solid ${T.line}`, borderRadius: 16, padding: '20px 22px' }}>
+            <div data-tour="review-rules" style={{ background: T.card, border: `1px solid ${T.line}`, borderRadius: 16, padding: '20px 22px' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                 <div style={{ flex: 1, fontSize: 11, fontWeight: 800, letterSpacing: '.14em', color: T.dim }}>YOUR ESCALATION RULES · THIS CYCLE</div>
                 <Link href="/clinician/settings" style={{ color: T.lime, fontWeight: 700, fontSize: 13, textDecoration: 'none' }}>Edit →</Link>

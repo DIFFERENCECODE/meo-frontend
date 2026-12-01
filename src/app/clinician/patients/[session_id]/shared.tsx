@@ -163,12 +163,12 @@ export function PatientHeader({ id, title, sub, right }: { id: string; title: st
             <Dot size={8} />{waiting} waiting for you
           </span>
         )}
-        <Link href={`/clinician/talk?patient=${encodeURIComponent(id)}`} className="mc-press"
+        <Link href={`/clinician/talk?patient=${encodeURIComponent(id)}`} className="mc-press" data-tour="patient-talk"
           style={{ border: `1px solid ${T.lineHi}`, background: T.card, color: T.text, borderRadius: 999, padding: '9px 16px', fontSize: 13, fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 8, whiteSpace: 'nowrap', textDecoration: 'none' }}>
           <Mic size={15} color={T.lime} aria-hidden /> Talk to MeO
         </Link>
       </div>
-      <nav aria-label="Patient views" style={{ position: 'relative', display: 'flex', gap: 6, marginTop: 22, borderBottom: `1px solid ${T.line}`, overflowX: 'auto', scrollbarWidth: 'none' }}>
+      <nav aria-label="Patient views" data-tour="patient-tabs" style={{ position: 'relative', display: 'flex', gap: 6, marginTop: 22, borderBottom: `1px solid ${T.line}`, overflowX: 'auto', scrollbarWidth: 'none' }}>
         {TABS.map((t, i) => {
           const href = base + t.seg;
           const on = path === href;

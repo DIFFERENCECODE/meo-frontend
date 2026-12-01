@@ -1,18 +1,18 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { ChevronLeft, ChevronRight, ChevronUp } from 'lucide-react';
 import { clearIdToken, getLogoutUrl, getValidIdToken } from '@/app/lib/auth';
 import { useTheme } from '@/theme/ThemeProvider';
-import { ProductTour } from '@/components/tour/ProductTour';
 import { PortalStyles, T, Diamond, Dot, usePersona } from './ui';
 import { PERSONAS } from './persona';
 import { PanelProvider, usePanel, waitingRows } from './panel-context';
 import { PractitionerProvider, RULE_DEFS, usePractitioner, type Profile } from './practitioner-context';
 import { Entry, Onboarding, Setup } from './Gate';
-import { PORTAL_TOUR } from './tour';
+import { PORTAL_TOUR_EVENT } from './tour';
+import { PortalTour } from './PortalTour';
 
 const PRACTITIONER = new Set(['clinician', 'admin', 'practitioner']);
 type Phase = 'checking' | 'signed-out' | 'setup' | 'ready' | 'error';
@@ -62,39 +62,27 @@ export default function ClinicianLayout({ children }: { children: React.ReactNod
   );
 }
 
-/** Onboarding once, then the shell; the tour runs over the shell when asked for. */
+/** Onboarding once, then the shell. Screen tours play over the shell (./PortalTour). */
 function Portal({ children }: { children: React.ReactNode }) {
   const { profile, settings, save } = usePractitioner();
-  const [touring, setTouring] = useState(false);
   const router = useRouter();
-
-  useEffect(() => {
-    const on = () => { router.push('/clinician'); setTimeout(() => setTouring(true), 350); };
-    window.addEventListener('meo:portal-tour', on);
-    return () => window.removeEventListener('meo:portal-tour', on);
-  }, [router]);
-
-  const endTour = useCallback(() => {
-    setTouring(false);
-    save({ toured: true });
-    // Undo any offset a tooltip left on the page or the clipped shell.
-    window.scrollTo(0, 0);
-    document.querySelectorAll<HTMLElement>('html, body, .mc-portal, .mc-portal > main, .mc-sidebar').forEach((el) => { el.scrollTop = 0; el.scrollLeft = 0; });
-  }, [save]);
 
   if (settings && !settings.onboarded_at) {
     return (
       <>
         <PortalStyles />
         <Onboarding name={profile.name || profile.email || 'there'} settings={settings} save={save}
-          onDone={(tour) => { router.push('/clinician'); if (tour) setTimeout(() => setTouring(true), 500); }} />
+          onDone={(tour) => {
+            router.push('/clinician');
+            if (tour) setTimeout(() => window.dispatchEvent(new CustomEvent(PORTAL_TOUR_EVENT, { detail: { all: true } })), 600);
+          }} />
       </>
     );
   }
   return (
     <>
       <Shell>{children}</Shell>
-      <ProductTour run={touring} onFinish={endTour} steps={PORTAL_TOUR} scroll={false} />
+      <PortalTour />
     </>
   );
 }

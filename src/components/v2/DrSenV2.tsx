@@ -34,7 +34,7 @@ export function DrSenV2() {
         </div>
       </section>
 
-      <section>
+      <section data-tour="dr-held">
         <Label>With {dr} now</Label>
         <div style={{ marginTop: 12 }}>
           {held.length === 0 && <Row><span style={{ fontSize: 14, color: C.faint }}>Nothing is waiting on {dr} right now.</span></Row>}
@@ -51,7 +51,7 @@ export function DrSenV2() {
         </div>
       </section>
 
-      <section>
+      <section data-tour="dr-notes">
         <Label>Notes from {dr}</Label>
         <div style={{ marginTop: 12 }}>
           {notes.loading && !notes.data && <Row><span style={{ color: C.mut }}>Reading notes…</span></Row>}
@@ -70,7 +70,7 @@ export function DrSenV2() {
         </div>
       </section>
 
-      <section>
+      <section data-tour="dr-message">
         <Label>Message {dr}</Label>
         <Row style={{ marginTop: 12 }}>
           <p style={{ margin: 0, fontSize: 15, lineHeight: 1.5, color: C.body, maxWidth: 680 }}>

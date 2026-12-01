@@ -174,7 +174,7 @@ export function TrendsV2() {
       </section>
 
       {/* Bloods */}
-      <section>
+      <section data-tour="trend-bloods">
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', gap: 16, flexWrap: 'wrap', paddingBottom: 6 }}>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
             <Label>Your bloods · fasted readings</Label>
@@ -238,7 +238,7 @@ export function TrendsV2() {
       </section>
 
       {/* Lifestyle */}
-      <section>
+      <section data-tour="trend-days">
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', gap: 16, flexWrap: 'wrap', paddingBottom: 14 }}>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
             <Label>Your days · same weeks as above</Label>
@@ -274,7 +274,7 @@ export function TrendsV2() {
       </section>
 
       {/* The 4 weeks before each reading */}
-      <section style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+      <section data-tour="trend-weeks" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
         <Label>The 4 weeks before each reading</Label>
         <p style={{ margin: 0, fontSize: 15, lineHeight: 1.5, color: C.body, maxWidth: 720 }}>Bloods move slowly, days move fast. Each row puts a reading next to how the four weeks before it went. Tap a row to shade those weeks above.</p>
         <div style={{ overflowX: 'auto' }}>
@@ -331,7 +331,7 @@ export function TrendsV2() {
       </section>
 
       {/* What MeO did */}
-      <section style={{ paddingBottom: 24 }}>
+      <section data-tour="meo-did" style={{ paddingBottom: 24 }}>
         <Label color={C.teal}>What MeO did for you</Label>
         <div style={{ marginTop: 12 }}>
           {heldAll.map((h) => (

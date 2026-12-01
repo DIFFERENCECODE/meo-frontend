@@ -17,6 +17,7 @@ export interface Settings {
   autonomy: Record<'remind' | 'hold' | 'explain', boolean>;
   onboarded_at: string | null;
   toured_at: string | null;
+  tours_seen?: string[];
   profession?: string | null;
 }
 export interface ActivityItem { patient_id: string; what: string; kind: string; at: string }
@@ -39,7 +40,7 @@ interface State {
   profile: Profile;
   settings: Settings | null;
   activity: Activity;
-  save: (patch: Partial<{ rules: Partial<Record<RuleId, Partial<Rule>>>; autonomy: Partial<Settings['autonomy']>; onboarded: boolean; toured: boolean }>) => Promise<void>;
+  save: (patch: Partial<{ rules: Partial<Record<RuleId, Partial<Rule>>>; autonomy: Partial<Settings['autonomy']>; onboarded: boolean; toured: boolean; tour_seen: string; tours_reset: boolean }>) => Promise<void>;
   reload: () => void;
 }
 

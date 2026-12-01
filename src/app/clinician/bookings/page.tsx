@@ -50,7 +50,7 @@ export default function BookingsPage() {
       <div style={{ marginTop: 4, fontSize: 15, color: 'var(--pp-mut)' }}>Sessions booked through your MeO listings, by patients, by you, or drafted by MeO for you to confirm.</div>
 
       {/* Filter pills */}
-      <div style={{ display: 'flex', gap: 8, marginTop: 22 }}>
+      <div data-tour="bookings-filters" style={{ display: 'flex', gap: 8, marginTop: 22 }}>
         {FILTERS.map((f) => {
           const active = filter === f.value;
           return (
@@ -64,7 +64,7 @@ export default function BookingsPage() {
       {/* Table */}
       <div style={{ marginTop: 20, borderRadius: 10, background: 'var(--mc-card)', border: '1px solid rgba(var(--mc-fg-rgb),.12)', overflow: 'hidden' }}>
         {/* Header */}
-        <div style={{ display: 'grid', gridTemplateColumns: '2.1fr 1.5fr 1.3fr .9fr .7fr', gap: 16, padding: '14px 22px', borderBottom: '1px solid rgba(var(--mc-fg-rgb),.12)', fontSize: 11, fontWeight: 700, letterSpacing: '.12em', textTransform: 'uppercase', color: 'var(--mc-text)' }}>
+        <div data-tour="bookings-table" style={{ display: 'grid', gridTemplateColumns: '2.1fr 1.5fr 1.3fr .9fr .7fr', gap: 16, padding: '14px 22px', borderBottom: '1px solid rgba(var(--mc-fg-rgb),.12)', fontSize: 11, fontWeight: 700, letterSpacing: '.12em', textTransform: 'uppercase', color: 'var(--mc-text)' }}>
           <div>Patient</div><div>Service</div><div>Date &amp; time</div><div>Status</div><div />
         </div>
 

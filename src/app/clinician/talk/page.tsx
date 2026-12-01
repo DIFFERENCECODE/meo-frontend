@@ -203,7 +203,7 @@ function TalkInner() {
           </div>
         </section>
 
-        <section style={{ background: T.card, border: `1px solid ${T.line}`, borderRadius: 18, padding: '20px 22px' }}>
+        <section data-tour="talk-say" style={{ background: T.card, border: `1px solid ${T.line}`, borderRadius: 18, padding: '20px 22px' }}>
           <div style={{ fontSize: 11, fontWeight: 800, letterSpacing: '0.14em', color: T.dim }}>WHAT YOU CAN SAY</div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 16, marginTop: 14 }}>
             {groups(firstName(ctx?.name ?? rows[0]?.name)).map((g) => (
@@ -223,7 +223,7 @@ function TalkInner() {
         </section>
       </div>
 
-      <section style={{ display: 'flex', flexDirection: 'column', gap: 12, marginTop: 28 }}>
+      <section data-tour="talk-receipts" style={{ display: 'flex', flexDirection: 'column', gap: 12, marginTop: 28 }}>
         <div style={{ display: 'flex', alignItems: 'baseline', gap: 12 }}>
           <h2 style={{ margin: 0, fontSize: 18, fontWeight: 800 }}>Receipts</h2>
           {pendingCount > 0 && <span style={{ fontSize: 13, color: T.lime, fontWeight: 700 }}>{pendingCount} waiting for you</span>}
@@ -292,7 +292,7 @@ function TalkInner() {
 
       <form onSubmit={(e) => { e.preventDefault(); const t = typed; setTyped(''); run(t, 'TYPED'); }}
         style={{ position: 'sticky', bottom: 0, marginTop: 24, display: 'flex', gap: 10, alignItems: 'center', background: 'var(--pp-side)', border: `1px solid ${T.lineHi}`, borderRadius: 999, padding: '8px 8px 8px 22px', boxShadow: 'var(--pp-shadow)' }}>
-        <input value={typed} onChange={(e) => setTyped(e.target.value)} aria-label="Type to MeO"
+        <input data-tour="talk-bar" value={typed} onChange={(e) => setTyped(e.target.value)} aria-label="Type to MeO"
           placeholder={`Or type to MeO, e.g. Book ${firstName(ctx?.name ?? rows[0]?.name)} a follow-up in two weeks`}
           style={{ flex: 1, minWidth: 0, background: 'transparent', border: 0, outline: 'none', color: T.text, fontSize: 16, padding: '10px 0', fontFamily: 'inherit' }} />
         <span className="mc-hide-md" style={{ fontSize: 12, color: T.dim, whiteSpace: 'nowrap' }}>Enter to send</span>

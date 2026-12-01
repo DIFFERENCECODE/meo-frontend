@@ -64,7 +64,7 @@ export function TimelineV2() {
   return (
     <Page title="Your timeline" sub="Everything that happened, newest first. Nothing here is inferred: each row was measured, typed by you, reported by a lab, or done by your practitioner or MeO."
       right={<a href="/connectors" className="v2-press" style={{ whiteSpace: 'nowrap', minHeight: 44, padding: '0 18px', borderRadius: 999, border: `1px solid ${C.ctl}`, color: C.ink, fontSize: 15, fontWeight: 600, display: 'inline-flex', alignItems: 'center', textDecoration: 'none' }}>Where your data comes from</a>}>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 14, marginTop: -16 }}>
+      <div data-tour="timeline-filters" style={{ display: 'flex', flexDirection: 'column', gap: 14, marginTop: -16 }}>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           {TYPES.map(([k, l]) => (
             <button key={k} className="v2-press" onClick={() => setFilter(k)} aria-pressed={filter === k}
@@ -79,7 +79,7 @@ export function TimelineV2() {
           <span style={{ display: 'flex', gap: 7, alignItems: 'center' }}><Glyph kind="meo" size={7} />MeO did this</span>
         </div>
       </div>
-      <section>
+      <section data-tour="timeline-list">
         {shown.length === 0 && <div style={{ borderTop: `1px solid ${C.rule}`, padding: '16px 0', color: C.faint }}>{rec.loading ? 'Reading your record…' : 'Nothing here yet.'}</div>}
         {shown.map((e, i) => {
           const key = `${e.date}${e.title}${i}`;

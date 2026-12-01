@@ -13,6 +13,9 @@ import { PERSONAS } from '../persona';
 import { usePanel } from '../panel-context';
 import { RULE_DEFS, usePractitioner, type RuleId } from '../practitioner-context';
 import { Diamond, Dot, Eyebrow, PageHeader, Screen, T, usePersona } from '../ui';
+import { PORTAL_TOUR_EVENT, TOURS, type TourRequest } from '../tour';
+
+const askTour = (detail: TourRequest) => window.dispatchEvent(new CustomEvent(PORTAL_TOUR_EVENT, { detail }));
 
 function Toggle({ on, locked, label, onChange }: { on: boolean; locked?: boolean; label: string; onChange?: () => void }) {
   return (
@@ -98,18 +101,41 @@ export default function SettingsPage() {
           </section>
         </div>
 
-        <section style={{ ...card, marginTop: 18, display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
-          <div style={{ flex: 1, minWidth: 260 }}>
-            <Eyebrow>Product tour</Eyebrow>
-            <div style={{ fontSize: 15, marginTop: 6 }}>A short walk through your panel, the two marks, your rules and Talk to MeO.</div>
+        <section data-tour="settings-tours" style={{ ...card, marginTop: 18 }}>
+          <div style={{ display: 'flex', alignItems: 'flex-end', gap: 14, flexWrap: 'wrap' }}>
+            <div style={{ flex: 1, minWidth: 260 }}>
+              <Eyebrow>Product tours</Eyebrow>
+              <div style={{ fontSize: 15, marginTop: 6, color: T.muted }}>Each screen explains itself the first time you open it. Take any of them again here.</div>
+            </div>
+            <button className="mc-press" onClick={() => askTour({ all: true })}
+              style={{ border: 0, background: T.lime, color: T.ink, borderRadius: 999, padding: '10px 18px', fontSize: 14, fontWeight: 800, cursor: 'pointer', fontFamily: 'inherit', whiteSpace: 'nowrap' }}>
+              Start from the beginning
+            </button>
           </div>
-          <button className="mc-press" onClick={() => window.dispatchEvent(new Event('meo:portal-tour'))}
-            style={{ border: `1px solid ${T.lime}`, background: 'transparent', color: T.lime, borderRadius: 999, padding: '10px 18px', fontSize: 14, fontWeight: 800, cursor: 'pointer', fontFamily: 'inherit', whiteSpace: 'nowrap' }}>
-            Take the tour
+          <div style={{ marginTop: 12 }}>
+            {TOURS.map((t) => {
+              const done = (settings?.tours_seen ?? []).includes(t.id) || (t.id === 'panel' && !!settings?.toured_at);
+              return (
+                <div key={t.id} style={{ display: 'grid', gridTemplateColumns: 'minmax(0,1fr) auto', gap: 14, alignItems: 'center', padding: '12px 0', borderTop: `1px solid ${T.line}` }}>
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontWeight: 700 }}>{t.label} <span style={{ fontWeight: 500, fontSize: 13, color: done ? T.dim : T.lime }}>· {done ? 'seen' : 'not seen yet'}</span></div>
+                    <div style={{ fontSize: 13, color: T.muted, marginTop: 2 }}>{t.blurb}{t.patient !== undefined ? ' Opens on the first patient on your panel.' : ''}</div>
+                  </div>
+                  <button className="mc-press" onClick={() => askTour({ screen: t.id })}
+                    style={{ border: `1px solid ${T.lineHi}`, background: 'transparent', color: T.text, borderRadius: 999, padding: '8px 14px', fontSize: 13, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit', whiteSpace: 'nowrap' }}>
+                    Take this tour
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+          <button className="mc-press" onClick={() => save({ tours_reset: true })}
+            style={{ marginTop: 8, border: 0, background: 'none', color: T.lime, fontWeight: 700, fontSize: 13, cursor: 'pointer', padding: 0, fontFamily: 'inherit' }}>
+            Show every tour again on its next visit
           </button>
         </section>
 
-        <section style={{ ...card, marginTop: 18, border: `1px solid ${T.lineHi}` }}>
+        <section data-tour="settings-rules" style={{ ...card, marginTop: 18, border: `1px solid ${T.lineHi}` }}>
           <Eyebrow color={T.lime} mark="dot">Your rules · what reaches you</Eyebrow>
           <div style={{ marginTop: 10 }}>
             {!settings && <div style={{ padding: '14px 0', color: T.muted }}>Loading your rules…</div>}
@@ -163,7 +189,7 @@ export default function SettingsPage() {
           </div>
         </section>
 
-        <section style={{ ...card, marginTop: 18, background: T.agentSoft }}>
+        <section data-tour="settings-auto" style={{ ...card, marginTop: 18, background: T.agentSoft }}>
           <Eyebrow color={T.agent} mark="diamond">What MeO may do without asking</Eyebrow>
           <div style={{ marginTop: 10 }}>
             {settings && AUTO.map((a) => {

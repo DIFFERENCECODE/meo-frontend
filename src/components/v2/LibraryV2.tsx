@@ -36,14 +36,14 @@ export function LibraryV2() {
 
   return (
     <Page title="Library" sub="Short guides to how MeO works, and longer reading. Ask MeO about anything in here.">
-      <div style={{ display: 'flex', gap: 4, padding: 4, border: `1px solid ${C.ctl}`, borderRadius: 999, width: 'max-content', marginTop: -16 }}>
+      <div data-tour="library-tabs" style={{ display: 'flex', gap: 4, padding: 4, border: `1px solid ${C.ctl}`, borderRadius: 999, width: 'max-content', marginTop: -16 }}>
         {([['all', `All · ${all.length}`], ['guides', `Guides · ${all.filter((a) => a.src === 'MEO GUIDE').length}`], ['reading', `Reading · ${all.filter((a) => a.src === 'READING').length}`]] as const).map(([k, l]) => (
           <button key={k} onClick={() => setTab(k)} aria-pressed={tab === k} className="v2-press"
             style={{ border: 'none', borderRadius: 999, padding: '9px 16px', fontSize: 14, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit', background: tab === k ? C.limeTint : 'transparent', color: tab === k ? C.lime : C.mut }}>{l}</button>
         ))}
       </div>
       <div className="v2-2col" style={{ gridTemplateColumns: art ? 'minmax(0,1fr) minmax(0,1.2fr)' : 'minmax(0,1fr)' }}>
-        <section style={{ display: art ? undefined : 'block' }} className={art ? 'v2-lib-list' : ''}>
+        <section data-tour="library-list" style={{ display: art ? undefined : 'block' }} className={art ? 'v2-lib-list' : ''}>
           {list.map((a) => (
             <button key={a.id} onClick={() => open(a.id)}
               style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: 6, padding: '18px 0', border: 'none', borderTop: `1px solid ${C.rule}`, background: 'transparent', color: C.ink, textAlign: 'left', cursor: 'pointer', fontFamily: 'inherit' }}>
