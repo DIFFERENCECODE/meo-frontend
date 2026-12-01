@@ -13,7 +13,9 @@ import type { Step } from 'react-joyride';
 export type TourId = 'panel' | 'brief' | 'review' | 'between' | 'after' | 'talk' | 'bookings' | 'settings';
 export const PORTAL_TOUR_EVENT = 'meo:portal-tour';
 /** detail: { screen: TourId } replays one; { all: true } walks the consult in order. */
-export interface TourRequest { screen?: TourId; all?: boolean }
+export interface TourRequest { screen?: TourId; all?: boolean; here?: boolean }
+export const PATIENT_TABS: TourId[] = ['brief', 'review', 'between', 'after'];
+export const askTour = (detail: TourRequest) => window.dispatchEvent(new CustomEvent(PORTAL_TOUR_EVENT, { detail }));
 
 /** The sidebar never moves; content targets live in the scrolling pane. */
 const side = (target: string, title: string, content: string): Step => ({
@@ -38,7 +40,6 @@ export const TOURS: TourScreen[] = [
   {
     id: 'brief', label: 'A patient: Brief', patient: '', blurb: 'The story since the plan, in plain words, and the questions only you can ask.',
     steps: [
-      pane('patient-tabs', 'Four tabs, in consult order', 'Brief, Review, Between consultations, After the session. Keys 1 to 4 switch between them.'),
       pane('brief-lead', 'What happened, in words', 'Written by MeO from the record in code. No value is inferred by a model, and nothing here is judged.', 'right'),
       pane('brief-questions', 'Questions only you can ask', 'Each comes from a gap in the record: something MeO can see is missing, but not why.', 'right'),
       pane('brief-aside', 'Where it came from', 'Every source and how much arrived, the patient’s profile, and what the data can’t tell you.', 'left'),
@@ -94,6 +95,10 @@ export const TOURS: TourScreen[] = [
     ],
   },
 ];
+
+/** Played before the first patient tab someone opens, whichever it is: most
+ *  arrive on Review from the panel, not on Brief. */
+export const TABS_INTRO: Step = pane('patient-tabs', 'One patient, four tabs', 'Brief is the story since the plan. Review is every number and your calls. Between consultations is the weeks day by day. After the session is your note and the plan. They follow a consult in order; keys 1 to 4 switch.');
 
 export const CONSULT_ORDER: TourId[] = ['panel', 'brief', 'review', 'between', 'after', 'talk'];
 

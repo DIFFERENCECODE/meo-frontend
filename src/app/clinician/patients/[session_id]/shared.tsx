@@ -14,6 +14,7 @@ import { motion, useReducedMotion } from 'framer-motion';
 import { FlaskConical, Hospital, PencilLine, Utensils, Footprints, Moon, Mic } from 'lucide-react';
 import { AskBar, Avatar, Card, Dot, Label, T, firstName, useAuthed, usePatient, type AskChip } from '../../ui';
 import { usePanel } from '../../panel-context';
+import { askTour } from '../../tour';
 import type { PlanProgress } from '@/components/record/PractitionerNotes';
 
 export interface Note {
@@ -158,6 +159,8 @@ export function PatientHeader({ id, title, sub, right }: { id: string; title: st
           <div style={{ color: T.muted, fontSize: 14 }} title={sub(name)}>{context}</div>
         </div>
         {right}
+        <button className="mc-press" onClick={() => askTour({ here: true })} aria-label="Tour this tab" title="Tour this tab"
+          style={{ width: 38, height: 38, borderRadius: 999, border: `1px solid ${T.lineHi}`, background: 'transparent', color: T.muted, fontSize: 15, fontWeight: 800, cursor: 'pointer', fontFamily: 'inherit', flex: 'none' }}>?</button>
         {waiting > 0 && (
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, border: `1px solid ${T.lime}`, color: T.lime, borderRadius: 999, padding: '8px 14px', fontSize: 13, fontWeight: 700, whiteSpace: 'nowrap' }}>
             <Dot size={8} />{waiting} waiting for you

@@ -13,9 +13,7 @@ import { PERSONAS } from '../persona';
 import { usePanel } from '../panel-context';
 import { RULE_DEFS, usePractitioner, type RuleId } from '../practitioner-context';
 import { Diamond, Dot, Eyebrow, PageHeader, Screen, T, usePersona } from '../ui';
-import { PORTAL_TOUR_EVENT, TOURS, type TourRequest } from '../tour';
-
-const askTour = (detail: TourRequest) => window.dispatchEvent(new CustomEvent(PORTAL_TOUR_EVENT, { detail }));
+import { TOURS, askTour } from '../tour';
 
 function Toggle({ on, locked, label, onChange }: { on: boolean; locked?: boolean; label: string; onChange?: () => void }) {
   return (

@@ -17,7 +17,7 @@ import type { Step } from 'react-joyride';
 import { ProductTour } from '@/components/tour/ProductTour';
 import { usePanel } from './panel-context';
 import { usePractitioner } from './practitioner-context';
-import { CONSULT_ORDER, PORTAL_TOUR_EVENT, TOURS, pathFor, tourFor, type TourId, type TourRequest } from './tour';
+import { CONSULT_ORDER, PATIENT_TABS, PORTAL_TOUR_EVENT, TABS_INTRO, TOURS, pathFor, tourFor, type TourId, type TourRequest } from './tour';
 
 const FIRST_VISIT_DELAY = 1600;
 const ASKED_DELAY = 700;
@@ -49,14 +49,16 @@ export function PortalTour() {
   }, [settings]);
 
   const play = useCallback((id: TourId) => {
-    const all = TOURS.find((t) => t.id === id)?.steps ?? [];
+    let all = TOURS.find((t) => t.id === id)?.steps ?? [];
+    // First patient tab this practitioner opens, whichever it is: explain the four first.
+    if (PATIENT_TABS.includes(id) && !PATIENT_TABS.some((t) => t !== id && seen(t))) all = [TABS_INTRO, ...all];
     const present = all.filter((st) => typeof st.target === 'string' && document.querySelector(st.target));
     setCurrent(id);
     if (!present.length) return false;
     setSteps(present);
     setRun(true);
     return true;
-  }, []);
+  }, [seen]);
 
   const goNext = useCallback(() => {
     // Move to the next queued screen that has somewhere to play.
@@ -87,7 +89,8 @@ export function PortalTour() {
   useEffect(() => {
     const on = (e: Event) => {
       const req = ((e as CustomEvent<TourRequest>).detail ?? { all: true }) as TourRequest;
-      queue.current = req.all ? [...CONSULT_ORDER] : req.screen ? [req.screen] : [];
+      const here = tourFor(path);
+      queue.current = req.all ? [...CONSULT_ORDER] : req.screen ? [req.screen] : req.here && here ? [here] : [];
       setRun(false);
       const to = goNext();
       if (to === path && queue.current[0]) {

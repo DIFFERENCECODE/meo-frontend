@@ -11,7 +11,7 @@ import { PERSONAS } from './persona';
 import { PanelProvider, usePanel, waitingRows } from './panel-context';
 import { PractitionerProvider, RULE_DEFS, usePractitioner, type Profile } from './practitioner-context';
 import { Entry, Onboarding, Setup } from './Gate';
-import { PORTAL_TOUR_EVENT } from './tour';
+import { PORTAL_TOUR_EVENT, askTour, tourFor } from './tour';
 import { PortalTour } from './PortalTour';
 
 const PRACTITIONER = new Set(['clinician', 'admin', 'practitioner']);
@@ -209,6 +209,12 @@ function Shell({ children }: { children: React.ReactNode }) {
                 </button>
               ))}
               <div style={{ height: 1, background: T.line, margin: '4px 0' }} />
+              {tourFor(pathname) && (
+                <button role="menuitem" className="mc-menuitem" onClick={() => { setMenu(false); askTour({ here: true }); }}
+                  style={{ display: 'flex', alignItems: 'center', gap: 12, border: 0, background: 'transparent', color: T.text, borderRadius: 10, padding: '10px 12px', fontSize: 14, fontWeight: 600, cursor: 'pointer', textAlign: 'left', fontFamily: 'inherit' }}>
+                  <span aria-hidden style={{ width: 18, textAlign: 'center', fontWeight: 800, color: T.lime }}>?</span>Tour this screen
+                </button>
+              )}
               <Link href="/clinician/settings" onClick={() => setMenu(false)} role="menuitem" className="mc-menuitem" style={{ display: 'flex', alignItems: 'center', gap: 12, color: T.text, borderRadius: 10, padding: '10px 12px', fontSize: 14, fontWeight: 600, textDecoration: 'none' }}>
                 <Icon d={IC.sliders} color={T.text} />Settings and rules
               </Link>
