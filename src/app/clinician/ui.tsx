@@ -254,8 +254,12 @@ export function PageHeader({ title, sub, right }: { title: string; sub?: React.R
 export function Screen({ header, children, ask }: { header: React.ReactNode; children: React.ReactNode; ask?: React.ReactNode }) {
   return (
     <div style={{ flex: 1, minWidth: 0, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
-      {header}
-      <div data-mc-scroll style={{ flex: 1, minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain', padding: '22px 44px 72px' }}><div className="mc-pane" style={{ maxWidth: 1280 }}>{children}</div></div>
+      {/* The header scrolls with the page (handoff v2): the content gets the
+          whole height once the practitioner is reading, not a pinned band. */}
+      <div data-mc-scroll style={{ flex: 1, minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain', paddingBottom: 72 }}>
+        {header}
+        <div className="mc-pane" style={{ maxWidth: 1280, padding: '22px 44px 0', boxSizing: 'content-box' }}>{children}</div>
+      </div>
       {ask}
     </div>
   );
@@ -320,9 +324,9 @@ export function usePersona(): [Persona, (p: Persona) => void] {
 // ─── Patient screens ──────────────────────────────────────────────────────────
 
 const PATIENT_TABS = [
-  { seg: '', label: 'Profile' },
-  { seg: '/review', label: 'Needs review' },
-  { seg: '/between', label: 'Between visits' },
+  { seg: '', label: 'Brief' },
+  { seg: '/review', label: 'Review' },
+  { seg: '/between', label: 'Between consultations' },
   { seg: '/after', label: 'After the session' },
 ];
 

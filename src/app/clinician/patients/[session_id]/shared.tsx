@@ -103,7 +103,7 @@ export function fraction(n: Note): string | null {
 const TABS = [
   { seg: '', label: 'Brief' },
   { seg: '/review', label: 'Review' },
-  { seg: '/between', label: 'Between visits' },
+  { seg: '/between', label: 'Between consultations' },
   { seg: '/after', label: 'After the session' },
 ];
 const SPRING = { type: 'spring' as const, stiffness: 360, damping: 30 };
