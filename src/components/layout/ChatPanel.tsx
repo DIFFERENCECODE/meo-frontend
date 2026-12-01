@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useRef, useEffect, useCallback } from 'react';
-import { Send, Plus, SlidersHorizontal, FlaskConical, ChevronDown, Mic, BookOpen, PanelRight } from 'lucide-react';
+import { Send, Plus, SlidersHorizontal, FlaskConical, ChevronDown, Mic, BookOpen, PanelRight, Volume2, VolumeX } from 'lucide-react';
 import { useTheme } from '@/theme/ThemeProvider';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -11,6 +11,7 @@ import { toast } from 'sonner';
 import { ThinkingTrace, type TraceStep } from '@/components/chat/ThinkingTrace';
 import { LanguagePicker, type SupportedLang, getLangMeta } from '@/components/layout/LanguagePicker';
 import useVoiceInput from '@/hooks/useVoiceInput';
+import useVoiceOutput from '@/hooks/useVoiceOutput';
 import { useTranslation } from '@/i18n/LanguageContext';
 import { ProfileMenu } from '@/components/layout/ProfileMenu';
 import SuggestionTicker from '@/components/layout/SuggestionTicker';
@@ -290,6 +291,56 @@ export function ChatPanel({
   useEffect(() => {
     if (!listening) baseInputRef.current = input;
   }, [input, listening]);
+
+  // Voice output — the spoken half of the interface. When enabled, each
+  // completed assistant reply is read aloud. Provider-agnostic: the
+  // browser's own voice today, Arup's cloned voice once /api/tts serves
+  // it (see useVoiceOutput). Opt-in and remembered per browser.
+  const SPEAK_KEY = 'meo_voice_output';
+  const [speakReplies, setSpeakReplies] = useState(false);
+  const lastSpokenRef = useRef<number>(-1);
+  const { speak, stop: stopSpeaking, speaking, isSupported: speakSupported } = useVoiceOutput({
+    lang: langMeta.bcp47,
+    onError: (msg) => {
+      // 'unconfigured' is expected until a cloned-voice provider is wired
+      // and the browser voice covers it, so stay quiet on that one.
+      if (msg === 'voice.output_unconfigured') return;
+      toast.error(msg.startsWith('voice.') ? t(msg) : msg);
+    },
+  });
+
+  // Restore the saved preference once on mount.
+  useEffect(() => {
+    try {
+      if (window.localStorage.getItem(SPEAK_KEY) === '1') setSpeakReplies(true);
+    } catch {}
+  }, []);
+
+  const toggleSpeakReplies = useCallback(() => {
+    setSpeakReplies((on) => {
+      const next = !on;
+      try { window.localStorage.setItem(SPEAK_KEY, next ? '1' : '0'); } catch {}
+      if (next) {
+        // Don't retroactively read the existing conversation; start from
+        // the next reply.
+        lastSpokenRef.current = messages.length - 1;
+      } else {
+        stopSpeaking();
+      }
+      return next;
+    });
+  }, [messages.length, stopSpeaking]);
+
+  // Speak a reply once it has finished streaming (loading back to false).
+  useEffect(() => {
+    if (!speakReplies || loading) return;
+    const idx = messages.length - 1;
+    const last = messages[idx];
+    if (last && last.role === 'assistant' && idx > lastSpokenRef.current && last.content?.trim()) {
+      lastSpokenRef.current = idx;
+      speak(stripPhaseTag(last.content));
+    }
+  }, [messages, loading, speakReplies, speak]);
 
   // Auto-scroll to bottom when messages change
   useEffect(() => {
@@ -764,6 +815,25 @@ export function ChatPanel({
             <div className="absolute right-2 bottom-2 flex items-center gap-1">
               <Tip label="Language" position="top">
                 <LanguagePicker value={language} onChange={onLanguageChange} compact />
+              </Tip>
+              <Tip label={speakSupported ? (speakReplies ? t('voice.speak_off') : t('voice.speak_on')) : t('voice.output_unsupported')} position="top">
+                <button
+                  type="button"
+                  onClick={speakSupported ? toggleSpeakReplies : undefined}
+                  aria-label={speakReplies ? t('voice.speak_off') : t('voice.speak_on')}
+                  aria-pressed={speakReplies}
+                  className="h-10 w-10 flex items-center justify-center rounded-[9px] transition-colors hover:bg-transparent/10"
+                  style={{
+                    color: speakReplies ? colors.primary : colors.muted,
+                    backgroundColor: speakReplies ? `${colors.primary}20` : undefined,
+                    opacity: speakSupported ? 1 : 0.35,
+                    cursor: speakSupported ? 'pointer' : 'not-allowed',
+                  }}
+                >
+                  {speakReplies
+                    ? <Volume2 className={`h-4 w-4 ${speaking ? 'animate-pulse' : ''}`} />
+                    : <VolumeX className="h-4 w-4" />}
+                </button>
               </Tip>
               <Tip label={voiceSupported ? (listening ? 'Stop listening' : 'Voice input') : 'Not supported'} position="top">
                 <button
