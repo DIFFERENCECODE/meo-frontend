@@ -15,7 +15,9 @@ import React, { useState } from 'react';
 import Link from 'next/link';
 import { usePanel, waitingRows, chasingRows } from './panel-context';
 import { usePractitioner } from './practitioner-context';
-import { Avatar, Diamond, Eyebrow, PageHeader, Screen, Segmented, T } from './ui';
+import { apiFetch } from '@/app/lib/auth';
+import { Avatar, Diamond, Dot, Eyebrow, PageHeader, Screen, Segmented, T, firstName, useAuthed } from './ui';
+import { saveClinicianBooking } from './store';
 import type { PanelRow } from './PanelTriage';
 
 type Seg = 'w' | 'c' | 'd';
@@ -37,14 +39,35 @@ function reason(r: PanelRow) {
   return Array.from(new Set(parts.filter(Boolean))).join(' · ');
 }
 
+const isContact = (f: string) => f.startsWith('no contact');
+interface Call { choice: string; did: string[]; at?: string }
+
 const Row = ({ children }: { children: React.ReactNode }) => (
   <div style={{ display: 'grid', gridTemplateColumns: '44px minmax(0,1fr) auto', gap: 14, alignItems: 'center', padding: '16px 0', borderTop: `1px solid ${T.line}` }}>{children}</div>
 );
 
 export default function PanelPage() {
-  const { rows, loading, loadedAt } = usePanel();
+  const { rows, loading, loadedAt, reload: reloadPanel } = usePanel();
   const { activity, settings } = usePractitioner();
   const [seg, setSeg] = useState<Seg>('w');
+  const calls = useAuthed<Record<string, Call>>('/api/practitioner/panel-calls');
+  const [busy, setBusy] = useState<string | null>(null);
+  const call = async (r: PanelRow, choice: string) => {
+    setBusy(r.session_id);
+    try {
+      const res = await apiFetch(`/api/practitioner/panel-calls/${encodeURIComponent(r.session_id)}`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ choice }),
+      });
+      if (res.ok && choice === 'Call') {
+        const d = new Date(); d.setDate(d.getDate() + 1);
+        saveClinicianBooking({ patientName: r.name || 'Patient', patientEmail: '', listingTitle: 'Call · 10 min', scheduledDate: d.toISOString().slice(0, 10), scheduledTime: '09:00', price: 0, duration: 10, notes: 'Added by you from your panel. No invite sent.' });
+      }
+      calls.reload();
+      if (choice !== 'Call') reloadPanel();
+    } finally {
+      setBusy(null);
+    }
+  };
 
   const waiting = waitingRows(rows);
   const chasing = chasingRows(rows);
@@ -55,7 +78,9 @@ export default function PanelPage() {
     ...activity.did.map((a) => ({ what: a.what, detail: 'Under your reminder rules · in-app', when: ago(a.at) })),
   ];
   const contactWeeks = settings?.rules.contact.n ?? 6;
-  const decisions = waiting.length;
+  const paused = rows.filter((r) => r.paused);
+  const reviewCount = (r: PanelRow) => (r.rules_fired ?? []).filter((f) => !isContact(f)).length;
+  const decisions = waiting.reduce((n, r) => n + Math.max(1, reviewCount(r) + ((r.rules_fired ?? []).some(isContact) && !calls.data?.[r.session_id] ? 1 : 0)), 0);
 
   const sub = `${rows.length} patient${rows.length === 1 ? '' : 's'} · ${loading ? 'MeO is checking now' : loadedAt ? `MeO last checked ${ago(loadedAt.toISOString())}` : ''}`;
 
@@ -76,7 +101,7 @@ export default function PanelPage() {
             <div style={{ fontSize: 24, fontWeight: 700, letterSpacing: '-0.01em', marginTop: 10, textWrap: 'pretty' }}>
               {loading && !rows.length ? 'Reading your panel…'
                 : decisions === 0 ? 'Nothing is waiting for you.'
-                : `${decisions} patient${decisions === 1 ? '' : 's'} sent by your rules.`}
+                : `${decisions} decision${decisions === 1 ? '' : 's'} across ${waiting.length} patient${waiting.length === 1 ? '' : 's'}.`}
             </div>
             <div style={{ color: T.muted, marginTop: 4 }}>Everything else, MeO is handling. Each item below is here because one of your rules sent it.</div>
             <div style={{ display: 'flex', flexDirection: 'column', marginTop: 18 }}>
@@ -85,20 +110,42 @@ export default function PanelPage() {
                   No patients are linked to you yet. Your panel shows the patients linked to your account, and no one else&apos;s.
                 </div>
               )}
-              {waiting.map((r) => (
-                <Row key={r.session_id}>
-                  <Avatar name={r.name} tone={r.urgency_level === 'high' || r.moving_away ? 'warn' : 'lime'} />
-                  <div style={{ minWidth: 0 }}>
-                    <div style={{ fontWeight: 700, fontSize: 16 }}>{r.name || 'Unknown'}</div>
-                    <div style={{ color: T.muted, fontSize: 14, marginTop: 2 }}>{reason(r)}</div>
-                    {!!r.rules_fired?.length && <div style={{ fontSize: 12, color: T.dim, marginTop: 4 }}>Rules: {r.rules_fired.join(' · ')}</div>}
-                  </div>
-                  <Link href={`/clinician/patients/${r.session_id}/review`} className="mc-press"
-                    style={{ borderRadius: 999, background: T.lime, color: T.ink, fontWeight: 800, fontSize: 13, padding: '10px 16px', whiteSpace: 'nowrap', textDecoration: 'none' }}>
-                    Review
-                  </Link>
-                </Row>
-              ))}
+              {waiting.map((r) => {
+                const contact = (r.rules_fired ?? []).some(isContact);
+                const n = reviewCount(r);
+                const done = calls.data?.[r.session_id];
+                const first = firstName(r.name);
+                return (
+                  <Row key={r.session_id}>
+                    <Avatar name={r.name} tone={r.urgency_level === 'high' || r.moving_away ? 'warn' : 'lime'} />
+                    <div style={{ minWidth: 0 }}>
+                      <Link href={`/clinician/patients/${r.session_id}`} style={{ fontWeight: 700, fontSize: 16, color: T.text, textDecoration: 'none' }}>{r.name || 'Unknown'}</Link>
+                      <div style={{ color: T.muted, fontSize: 14, marginTop: 2 }}>{reason(r)}{contact ? `. Past your ${settings?.rules.contact.n ?? 6}-week rule.` : ''}</div>
+                      {!!r.rules_fired?.length && <div style={{ fontSize: 12, color: T.dim, marginTop: 4 }}>Rules: {r.rules_fired.join(' · ')}</div>}
+                      {contact && !done && (
+                        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 10 }}>
+                          {[['Call', `Call ${first === 'them' ? 'them' : first}`], ['Pause plan', 'Pause the plan'], ['Keep chasing', 'Keep chasing']].map(([c, l]) => (
+                            <button key={c} className="mc-press" disabled={busy === r.session_id} onClick={() => call(r, c)}
+                              style={{ border: `1px solid ${T.lineHi}`, background: 'transparent', color: T.text, borderRadius: 999, padding: '8px 16px', fontSize: 13, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit' }}>{l}</button>
+                          ))}
+                        </div>
+                      )}
+                      {contact && done && (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 13, marginTop: 8 }}>
+                          <div style={{ display: 'flex', gap: 7, alignItems: 'center' }}><Dot size={8} /><span><b>You:</b> {done.choice === 'Call' ? `call ${first === 'them' ? 'them' : first}` : done.choice.toLowerCase()}</span></div>
+                          {done.did.map((t) => <div key={t} style={{ display: 'flex', gap: 7, alignItems: 'flex-start', color: T.agent }}><span style={{ paddingTop: 5 }}><Diamond size={7} /></span>{t}</div>)}
+                        </div>
+                      )}
+                    </div>
+                    {(n > 0 || !contact) && (
+                      <Link href={`/clinician/patients/${r.session_id}/review`} className="mc-press"
+                        style={{ borderRadius: 999, background: T.lime, color: T.ink, fontWeight: 800, fontSize: 13, padding: '10px 16px', whiteSpace: 'nowrap', textDecoration: 'none' }}>
+                        Review{n > 0 ? ` ${n}` : ''}
+                      </Link>
+                    )}
+                  </Row>
+                );
+              })}
             </div>
           </section>
         )}
@@ -108,7 +155,18 @@ export default function PanelPage() {
             <Eyebrow color={T.agent} mark="diamond">MeO is chasing · {chasing.length}</Eyebrow>
             <div style={{ color: T.muted, fontSize: 14, marginTop: 6 }}>Quiet, and still under your rule. MeO nudges on schedule. Each reaches you at {contactWeeks} weeks without contact.</div>
             <div style={{ display: 'flex', flexDirection: 'column', marginTop: 10 }}>
-              {chasing.length === 0 && <div style={{ padding: '14px 0', borderTop: `1px solid ${T.line}`, color: T.muted }}>Nobody. Everyone quiet has already reached you, or nobody is quiet.</div>}
+              {paused.map((r) => (
+                <div key={r.session_id} style={{ display: 'grid', gridTemplateColumns: '36px minmax(0,1fr) auto', gap: 12, alignItems: 'center', padding: '11px 0', borderBottom: `1px solid ${T.line}` }}>
+                  <Avatar name={r.name} size={34} tone="quiet" />
+                  <div style={{ minWidth: 0 }}>
+                    <Link href={`/clinician/patients/${r.session_id}`} style={{ fontWeight: 700, color: T.text, textDecoration: 'none' }}>{r.name}</Link>
+                    <div style={{ fontSize: 13, color: T.muted }}>Paused by you{r.paused ? ` on ${new Date(`${r.paused}T12:00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}` : ''} · MeO isn&apos;t nudging</div>
+                  </div>
+                  <button className="mc-press" disabled={busy === r.session_id} onClick={() => call(r, 'Resume')}
+                    style={{ border: `1px solid ${T.lineHi}`, background: 'transparent', color: T.text, borderRadius: 999, padding: '6px 14px', fontSize: 13, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit' }}>Resume</button>
+                </div>
+              ))}
+              {chasing.length === 0 && paused.length === 0 && <div style={{ padding: '14px 0', borderTop: `1px solid ${T.line}`, color: T.muted }}>Nobody. Everyone quiet has already reached you, or nobody is quiet.</div>}
               {chasing.map((r) => {
                 const n = activity.nudges[r.session_id];
                 const c = r.chasing!;
@@ -118,7 +176,7 @@ export default function PanelPage() {
                     <div style={{ minWidth: 0 }}>
                       <Link href={`/clinician/patients/${r.session_id}`} style={{ fontWeight: 700, color: T.text, textDecoration: 'none' }}>{r.name}</Link>
                       <div style={{ fontSize: 13, color: T.muted }}>
-                        {c.not_started ? 'Nothing logged since the plan' : `Quiet ${c.quiet_days} days`}
+                        {c.extended ? 'You said keep chasing · ' : ''}{c.not_started ? 'Nothing logged since the plan' : `Quiet ${c.quiet_days} days`}
                         {n ? ` · nudged ${n.count} time${n.count === 1 ? '' : 's'}, last ${ago(n.last)}` : ' · no nudge sent yet'}
                       </div>
                     </div>

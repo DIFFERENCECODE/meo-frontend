@@ -1,277 +1,287 @@
 'use client';
 
 /**
- * Needs review (storyboard p04).
+ * Review (handoff v2, tab 2): an instrument, not a story.
  *
- * The judged markers are the screen: one row per biomarker, flagged in code
- * against optimal ranges (the Truth Engine's biomarker reference), not the lab's
- * reference range and not a model. Open a row and it shows that marker's trend
- * over time, placed by when each reading was taken, so the practitioner sees
- * when a value moved, not just where it landed. The right column says exactly
- * what reaches the practitioner and when.
+ * Every marker is checked against its optimal range and against the
+ * practitioner's own escalation rules, in plain code (./v2 judge). What a rule
+ * sends gets decision buttons; what it only notes says so and waits; a value
+ * held back as implausible is never judged, only held for the practitioner's
+ * call. Two views: Meterbolic's own meter markers, and lab or practice markers
+ * uploaded by the care team.
  */
 
 import React, { useState } from 'react';
+import Link from 'next/link';
 import { apiFetch } from '@/app/lib/auth';
-import { Btn, Card, Dot, Eyebrow, Label, Pill, Screen, Segmented, State, T, YouThenMeo, useAuthed } from '../../../ui';
-import { Columns, PatientAsk, PatientHeader, fmtDay, plans, useBetween, usePatientId } from '../shared';
-import { MarkerTrend, useRecord, type Series } from '../../../BriefVisuals';
+import { Dot, Diamond, Screen, T, firstName, useAuthed, usePatient } from '../../../ui';
+import { usePractitioner } from '../../../practitioner-context';
+import { useRecord, type Series } from '../../../BriefVisuals';
+import { PatientHeader, fmtDay, usePatientId } from '../shared';
+import { ORDER, RULE_CHIP, RangeBar, TrendChart, judge, judgeScore, num, type Judged } from '../v2';
 
-interface Flag {
-  biomarker_name: string;
-  display_name: string;
-  value: number;
-  unit: string;
-  optimal_low: number | null;
-  optimal_high: number | null;
-  status: 'high' | 'low' | 'optimal';
-  delta: number | null;
-  trend: string | null;
-  source?: 'lab_panel' | 'guided_test';
-  as_of?: string | null;
-}
-interface Flags { flags: Flag[]; all_results: Flag[]; test_dates: string[]; guided_as_of?: string | null }
+type View = 'meter' | 'lab';
+interface Decision { choice: string; did: string[]; via?: string }
 
-const STATUS = { high: T.orange, low: T.orange, optimal: T.lime } as const;
+const CAPTURE: Record<string, string> = { device: 'meter', typed: 'typed from the meter', lab: 'lab', guided_test: 'guided test' };
+const eyebrow: React.CSSProperties = { fontSize: 11, fontWeight: 800, letterSpacing: '0.12em', color: T.dim };
 
-const metaK: React.CSSProperties = { fontSize: 10, fontWeight: 700, letterSpacing: '0.12em', textTransform: 'uppercase', color: T.dim };
-const metaV: React.CSSProperties = { fontSize: 13.5, fontWeight: 600, marginTop: 2, fontVariantNumeric: 'tabular-nums' };
-
-function range(f: Flag) {
-  if (f.optimal_low != null && f.optimal_high != null) return `${f.optimal_low} to ${f.optimal_high}`;
-  if (f.optimal_high != null) return `under ${f.optimal_high}`;
-  if (f.optimal_low != null) return `over ${f.optimal_low}`;
-  return '—';
+function delta(j: Judged) {
+  if (!j.latest || !j.prev || j.latest.held_back) return '';
+  const d = j.latest.value - j.prev.value;
+  return `${d > 0 ? '+' : d < 0 ? '−' : ''}${num(Math.abs(d))}`;
 }
 
-function change(f: Flag) {
-  if (f.delta == null) return f.trend || 'first value';
-  const sign = f.delta > 0 ? '+' : '';
-  return `${f.trend ? `${f.trend} · ` : ''}${sign}${Number(f.delta.toFixed(2))}`;
+function changeText(j: Judged) {
+  if (!j.latest || !j.prev) return 'first value';
+  if (j.latest.held_back) return `held back · last believed ${num(j.prev.value)} on ${fmtDay(j.prev.date)}`;
+  const d = j.latest.value - j.prev.value;
+  const s = j.series;
+  const wasOut = (s.optimal_high != null && j.prev.value > s.optimal_high) || (s.optimal_low != null && j.prev.value < s.optimal_low);
+  const isOut = j.rs === 'sent' || j.rs === 'noted';
+  let dir = '';
+  if (s.optimal_low != null || s.optimal_high != null) {
+    const dist = (v: number) => Math.max(0, (s.optimal_low ?? -Infinity) - v, v - (s.optimal_high ?? Infinity));
+    const a = dist(j.prev.value), b = dist(j.latest.value);
+    dir = b > a ? ' · moving away from optimal' : b < a ? ' · moving toward optimal' : isOut || wasOut ? ' · no closer to optimal' : ' · inside optimal';
+  }
+  return `${d > 0 ? '+' : d < 0 ? '−' : ''}${num(Math.abs(d))} since ${fmtDay(j.prev.date)}${dir}`;
 }
 
-const norm = (x: string) => x.toLowerCase().replace(/[^a-z0-9]/g, '');
-
-/** A plain SVG line, scaled to its own range: the shape, not a chart. */
-function Spark({ values, color }: { values: number[]; color: string }) {
-  if (values.length < 2) return null;
-  const w = 340, h = 70, lo = Math.min(...values), hi = Math.max(...values), span = hi - lo || 1;
-  const pts = values.map((v, i) => `${(i / (values.length - 1)) * w},${h - 6 - ((v - lo) / span) * (h - 12)}`).join(' ');
+function Chev({ open }: { open: boolean }) {
   return (
-    <svg viewBox={`0 0 ${w} ${h}`} width="100%" height={h} aria-hidden>
-      <polyline points={pts} fill="none" stroke={color} strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden
+      style={{ marginTop: 4, flex: 'none', stroke: T.lime, transform: open ? 'rotate(90deg)' : 'none', transition: 'transform .35s cubic-bezier(.3,1.5,.5,1)' }}>
+      <path d="M9 6l6 6-6 6" />
     </svg>
+  );
+}
+
+function Expanded({ j, id }: { j: Judged; id: string }) {
+  return (
+    <div className="mc-enter" style={{ gridColumn: '1 / -1', border: `1px solid ${T.line}`, borderRadius: 14, background: 'var(--pp-field)', padding: '18px 22px 16px' }}>
+      <div style={{ display: 'flex', gap: 36, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+        <div><div style={eyebrow}>OPTIMAL</div><div style={{ fontWeight: 700, marginTop: 2 }}>{j.band}</div></div>
+        <div><div style={eyebrow}>LATEST</div><div style={{ fontWeight: 800, marginTop: 2, color: j.col }}>{j.latest ? `${num(j.latest.value)} ${j.unit}` : '—'}</div></div>
+        <div><div style={eyebrow}>CHANGE</div><div style={{ fontWeight: 700, marginTop: 2 }}>{changeText(j)}</div></div>
+        <span style={{ flex: 1 }} />
+        <Link href={`/clinician/patients/${id}/between#bloods`} style={{ color: T.lime, fontWeight: 700, fontSize: 13, textDecoration: 'none' }}>See it beside their lifestyle →</Link>
+      </div>
+      <TrendChart j={j} />
+    </div>
   );
 }
 
 export default function ReviewPage() {
   const id = usePatientId();
-  const flags = useAuthed<Flags>(id ? `/api/patients/${encodeURIComponent(id)}/labs/flags` : null);
+  const patient = usePatient(id);
   const record = useRecord(id);
-  const between = useBetween(id);
-  const rows = flags.data?.all_results ?? [];
-  const out = rows.filter((r) => r.status !== 'optimal').length;
-  const allSeries: Series[] = [...(record.data?.meterbolic ?? []), ...(record.data?.other_labs ?? [])];
-  const seriesFor = (f: Flag): Series | null =>
-    allSeries.find((s) => {
-      const keys = [norm(s.name), norm(s.display_name)];
-      return keys.includes(norm(f.biomarker_name)) || keys.includes(norm(f.display_name));
-    }) ?? null;
-  const [openMarker, setOpenMarker] = useState<string | null>(null);
-  const [view, setView] = useState<'flagged' | 'all'>('flagged');
-  const decisions = useAuthed<Record<string, { choice: string; did: string[] }>>(id ? `/api/practitioner/decisions/${encodeURIComponent(id)}` : null);
-  const [deciding, setDeciding] = useState<string | null>(null);
-  const flagged = rows.filter((r) => r.status !== 'optimal');
-  const pending = flagged.filter((f) => !decisions.data?.[f.display_name]).length;
-  const shown = view === 'flagged' ? flagged : rows;
-  const decide = async (f: Flag, choice: string) => {
-    setDeciding(f.display_name);
+  const { settings } = usePractitioner();
+  const rules = settings?.rules;
+  const decisions = useAuthed<Record<string, Decision>>(id ? `/api/practitioner/decisions/${encodeURIComponent(id)}` : null);
+  const [view, setView] = useState<View>('meter');
+  const [open, setOpen] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const name = firstName(patient.data?.patient_name);
+  const whose = name === 'them' ? 'their' : `${name}’s`;
+
+  const meter: Judged[] = (record.data?.meterbolic ?? []).filter((s) => s.points.length).map((s) => judge(s, rules));
+  const score = judgeScore(record.data?.scores ?? [], rules);
+  if (score) meter.push(score);
+  meter.sort((a, b) => ORDER[a.rs] - ORDER[b.rs]);
+  const labs = (record.data?.other_labs ?? []).filter((s) => s.points.length);
+  const pending = meter.filter((j) => j.opts.length && !decisions.data?.[j.key]).length;
+
+  const latestPt = (record.data?.meterbolic ?? []).flatMap((s) => s.points).sort((a, b) => (a.date < b.date ? 1 : -1))[0];
+  const fired = (rs: string) => meter.filter((j) => j.rs === rs).length;
+
+  const decide = async (j: Judged, label: string) => {
+    const choice = label.startsWith('Confirm') ? 'Confirm' : label;
+    setBusy(j.key);
     try {
       await apiFetch(`/api/practitioner/decisions/${encodeURIComponent(id)}`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ marker: f.display_name, choice }),
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ marker: j.key, choice }),
       });
       decisions.reload();
     } finally {
-      setDeciding(null);
+      setBusy(null);
     }
   };
 
-  const scored = (between.data?.readings ?? []).filter((r) => r.bas != null && r.date).slice().reverse();
-  const lastReading = between.data?.readings?.[0]?.date;
-  const lines = plans(between.data);
-  // A plan line with activity is named individually; the quiet ones (nothing
-  // recorded) are collapsed into one count rather than repeated verbatim.
-  const spoken = lines.filter((l) => l.progress?.status !== 'no_data');
-  const silent = lines.filter((l) => l.progress?.status === 'no_data');
+  const groups: [string, Series[]][] = Object.entries(
+    labs.reduce<Record<string, Series[]>>((acc, s) => { (acc[s.category || 'Other'] ||= []).push(s); return acc; }, {}),
+  );
+  const lastLab = labs.flatMap((s) => s.points.map((p) => p.date)).sort().pop();
+  const monthsAgo = lastLab ? Math.round((Date.now() - new Date(lastLab).getTime()) / (30.4 * 86400000)) : null;
+  const kraft = record.data?.kraft;
 
   return (
-    <Screen
-      header={
-        <PatientHeader
-          id={id}
-          title="Needs review"
-          sub={(name) => `${name} · flagged against optimal ranges, not lab-normal ranges`}
-          right={
-            <>
-              {lastReading && <Pill>Last reading {fmtDay(lastReading)}</Pill>}
-              <Btn primary href={`/clinician/patients/${id}`}>Open profile</Btn>
-            </>
-          }
-        />
-      }
-      ask={<PatientAsk id={id} example="which readings moved after the plan started?" />}
-    >
-      <Columns
-        left={
-          <>
-            <State loading={flags.loading && !flags.data} error={flags.error}>
-              <Card style={{ padding: '14px 20px' }}>
-                {rows.length === 0 ? (
-                  <div style={{ fontSize: 13.5, color: T.muted }}>No biomarker values on file yet.</div>
-                ) : (
-                  <>
-                    <Eyebrow color={T.orange}>Review · every number against its optimal range</Eyebrow>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap', margin: '10px 0 14px' }}>
-                      <div style={{ flex: 1, minWidth: 220, fontSize: 24, fontWeight: 800, letterSpacing: '-0.01em' }}>
-                        {pending ? `${pending} marker${pending === 1 ? ' needs' : 's need'} your call` : flagged.length ? 'Every flag has your call' : 'Nothing outside optimal'}
-                      </div>
-                      <Segmented label="Markers shown" value={view} onChange={setView} options={[
-                        { id: 'flagged', label: `Outside optimal · ${flagged.length}` },
-                        { id: 'all', label: `All bloods · ${rows.length}` },
-                      ]} />
-                    </div>
-                    <div style={{ fontSize: 13, color: T.muted, lineHeight: 1.5, marginBottom: 12 }}>
-                      Judged against optimal ranges, not the lab&apos;s reference range. Computed in code, model-free · {out} of {rows.length} outside range. Open a marker for its trend.
-                    </div>
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                      {shown.length === 0 && <div style={{ fontSize: 14, color: T.muted, padding: '8px 0' }}>Nothing outside optimal on the latest values.</div>}
-                      {shown.map((f) => {
-                        const isOpen = openMarker === f.biomarker_name;
-                        const s = seriesFor(f);
-                        return (
-                          <div key={f.biomarker_name} style={{ border: `1px solid ${T.rowBorder}`, borderRadius: 12, overflow: 'hidden' }}>
-                            <button
-                              type="button"
-                              aria-expanded={isOpen}
-                              onClick={() => setOpenMarker(isOpen ? null : f.biomarker_name)}
-                              className="mc-press mc-row"
-                              style={{
-                                display: 'flex', alignItems: 'center', gap: 12, width: '100%', textAlign: 'left',
-                                cursor: 'pointer', fontFamily: 'inherit', color: T.text, background: 'transparent',
-                                border: 0, padding: '12px 14px',
-                              }}
-                            >
-                              <span aria-hidden style={{ color: T.dim, display: 'inline-flex', transform: isOpen ? 'rotate(90deg)' : 'none', transition: 'transform 180ms ease-out' }}>
-                                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4"><path d="M9 6l6 6-6 6" /></svg>
-                              </span>
-                              <span style={{ flex: 1, minWidth: 0, fontSize: 13.5, fontWeight: 700 }}>{f.display_name}</span>
-                              <span style={{ fontSize: 16, fontWeight: 800, letterSpacing: '-0.02em', color: STATUS[f.status], fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
-                                {Number(f.value.toFixed(2))}
-                                <span style={{ fontSize: 11, color: T.dim, fontWeight: 500, marginLeft: 3 }}>{f.unit}</span>
-                              </span>
-                              <Pill size={11} color={STATUS[f.status]}>{f.status}</Pill>
-                              <span className="mc-hide-md" style={{ width: 78, textAlign: 'right', fontSize: 11.5, color: f.source === 'lab_panel' ? T.blue : T.dim }}>
-                                {f.source === 'lab_panel' ? 'lab' : 'meter'}{f.as_of ? ` · ${fmtDay(f.as_of)}` : ''}
-                              </span>
-                            </button>
-                            {f.status !== 'optimal' && (() => {
-                              const d = decisions.data?.[f.display_name];
-                              return (
-                                <div style={{ padding: '0 14px 12px 41px' }}>
-                                  {d ? <YouThenMeo choice={d.choice} follow={d.did.slice(1)} /> : (
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                                      <Dot size={8} />
-                                      <span style={{ fontSize: 12, color: T.dim, marginRight: 4 }}>Your call</span>
-                                      {['Discuss at session', 'Ask for retest', 'Acknowledge'].map((c, i) => (
-                                        <button key={c} type="button" className="mc-press" disabled={deciding === f.display_name} onClick={() => decide(f, c)}
-                                          style={{ borderRadius: 999, padding: '7px 14px', fontSize: 13, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit', background: i === 0 ? T.lime : 'transparent', color: i === 0 ? T.ink : T.text, border: `1px solid ${i === 0 ? T.lime : T.lineHi}` }}>
-                                          {c}
-                                        </button>
-                                      ))}
-                                    </div>
-                                  )}
-                                </div>
-                              );
-                            })()}
-                            {isOpen && (
-                              <div style={{ padding: '2px 16px 16px', borderTop: `1px solid ${T.rowBorder}` }}>
-                                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px 24px', margin: '12px 0 4px' }}>
-                                  <div><div style={metaK}>Optimal</div><div style={metaV}>{range(f)}</div></div>
-                                  <div><div style={metaK}>Latest</div><div style={{ ...metaV, color: STATUS[f.status] }}>{Number(f.value.toFixed(2))} {f.unit}</div></div>
-                                  <div><div style={metaK}>Change</div><div style={metaV}>{change(f)}</div></div>
-                                </div>
-                                {record.loading && !record.data ? (
-                                  <div style={{ fontSize: 12.5, color: T.dim, marginTop: 8 }}>Loading the trend…</div>
-                                ) : s && s.points.length > 1 ? (
-                                  <MarkerTrend s={s} />
-                                ) : s && s.points.length === 1 ? (
-                                  <div style={{ fontSize: 12.5, color: T.dim, marginTop: 8 }}>One reading on file ({fmtDay(s.points[0].date)}), no trend to draw yet.</div>
-                                ) : (
-                                  <div style={{ fontSize: 12.5, color: T.dim, marginTop: 8 }}>No stored readings to chart for this marker.</div>
-                                )}
-                              </div>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-                    <div style={{ fontSize: 11.5, color: T.dim, marginTop: 12 }}>
-                      Computed in code against optimal ranges: model-free, and not the lab&apos;s reference range.
-                    </div>
-                  </>
-                )}
-              </Card>
-            </State>
+    <Screen header={<PatientHeader id={id} title="Review" sub={(nm) => `${nm} · every number against its optimal range`} />}>
+      <div style={{ display: 'flex', alignItems: 'flex-end', gap: 20, flexWrap: 'wrap' }}>
+        <div style={{ flex: 1, minWidth: 280 }}>
+          <div style={{ fontSize: 11, fontWeight: 800, letterSpacing: '0.14em', color: T.orange }}>REVIEW · EVERY NUMBER AGAINST ITS OPTIMAL RANGE</div>
+          <div style={{ fontSize: 24, fontWeight: 800, letterSpacing: '-0.01em', marginTop: 8 }}>
+            {record.loading && !record.data ? 'Reading the record…' : pending ? `${pending} marker${pending === 1 ? ' needs' : 's need'} your call` : 'Nothing waiting for your call'}
+          </div>
+          <div style={{ color: T.muted, fontSize: 14, marginTop: 2 }}>Checked against your escalation rules in plain code, with no model involved. Optimal ranges are from Truth Engine, not lab-normal.</div>
+        </div>
+        <div role="tablist" aria-label="Markers shown" style={{ display: 'flex', gap: 4, padding: 4, border: `1px solid ${T.lineHi}`, borderRadius: 999 }}>
+          {([['meter', `Meterbolic markers · ${meter.length}`], ['lab', `Lab & practice markers · ${labs.length}`]] as [View, string][]).map(([k, l]) => (
+            <button key={k} role="tab" aria-selected={view === k} className="mc-press" onClick={() => { setView(k); setOpen(null); }}
+              style={{ border: 0, borderRadius: 999, padding: '8px 16px', fontSize: 13, fontWeight: 800, cursor: 'pointer', whiteSpace: 'nowrap', fontFamily: 'inherit', background: view === k ? T.lime : 'transparent', color: view === k ? T.ink : T.muted }}>
+              {l}
+            </button>
+          ))}
+        </div>
+      </div>
 
-            <Card>
-              <Label style={{ marginBottom: 6 }}>What MeO saw between sessions</Label>
-              <div style={{ fontSize: 13.5, color: T.muted, lineHeight: 1.6 }}>
-                {lines.length === 0
-                  ? 'No plan lines to check yet. '
-                  : (
-                    <>
-                      {spoken.map((l) => `${l.body}: ${l.progress?.summary ?? 'not checked'}.`).join(' ')}
-                      {spoken.length > 0 && silent.length > 0 ? ' ' : ''}
-                      {silent.length > 0 &&
-                        (spoken.length === 0
-                          ? `Nothing recorded against ${silent.length === 1 ? 'the plan line' : `any of the ${silent.length} plan lines`} in the last 14 days. `
-                          : `Nothing recorded against the other ${silent.length} plan line${silent.length === 1 ? '' : 's'} in the last 14 days. `)}
-                    </>
-                  )}
-                {(between.data?.commitments?.length ?? 0) > 0 &&
-                  `They made ${between.data!.commitments.length} commitment${between.data!.commitments.length === 1 ? '' : 's'} of their own with the coach. `}
-                MeO gave no medical advice.
+      {view === 'meter' && (
+        <>
+          <div style={{ display: 'flex', gap: 18, fontSize: 13, color: T.muted, flexWrap: 'wrap', marginTop: 18 }}>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}><span style={{ width: 22, height: 10, borderRadius: 3, background: T.limeSoft, border: `1px solid ${T.lime}` }} />Optimal range</span>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}><span style={{ width: 7, height: 7, borderRadius: '50%', background: T.dim }} />Earlier</span>
+            {latestPt && <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}><span style={{ width: 12, height: 12, borderRadius: '50%', background: T.orange }} />Latest · {CAPTURE[latestPt.captured_by || ''] || 'meter'}, {fmtDay(latestPt.date)}</span>}
+            <span style={{ color: T.text, fontWeight: 600 }}>Tap a marker to see its trend</span>
+          </div>
+          <div style={{ background: T.card, border: `1px solid ${T.lineHi}`, borderRadius: 18, marginTop: 12, overflowX: 'auto' }}>
+            <div style={{ minWidth: 1040 }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '170px 110px minmax(200px,1fr) 240px 270px', gap: 20, padding: '14px 22px', borderBottom: `1px solid ${T.lineHi}`, ...eyebrow }}>
+                <span>MARKER</span><span>LATEST</span><span>AGAINST OPTIMAL</span><span>YOUR RULE</span><span>YOUR CALL</span>
               </div>
-            </Card>
-          </>
-        }
-        right={
-          <>
-            <Card>
-              <Label color={T.lime} style={{ marginBottom: 4 }}>Biological Age Score · {scored.length} readings</Label>
-              {scored.length >= 2 ? (
-                <>
-                  <Spark values={scored.map((r) => r.bas as number)} color={T.orange} />
-                  <div style={{ fontSize: 12.5, color: T.muted }}>
-                    {Number((scored[0].bas as number).toFixed(1))} on {fmtDay(scored[0].date)} to{' '}
-                    {Number((scored[scored.length - 1].bas as number).toFixed(1))} on {fmtDay(scored[scored.length - 1].date)}.
+              {meter.length === 0 && <div style={{ padding: '18px 22px', color: T.muted }}>{record.loading ? 'Reading the record…' : 'No meter readings on file yet.'}</div>}
+              {meter.map((j) => {
+                const isOpen = open === j.key;
+                const d = decisions.data?.[j.key];
+                const [chip, cc, cb] = RULE_CHIP[j.rs];
+                return (
+                  <div key={j.key} style={{ display: 'grid', gridTemplateColumns: '170px 110px minmax(200px,1fr) 240px 270px', gap: '16px 20px', padding: '18px 22px', borderBottom: `1px solid ${T.line}`, alignItems: 'center', background: isOpen ? T.cardHi : 'transparent' }}>
+                    <button onClick={() => setOpen(isOpen ? null : j.key)} aria-expanded={isOpen}
+                      style={{ border: 0, background: 'none', padding: 0, textAlign: 'left', cursor: 'pointer', color: T.text, display: 'flex', gap: 9, alignItems: 'flex-start', fontFamily: 'inherit', fontSize: 15 }}>
+                      <Chev open={isOpen} />
+                      <span>
+                        <span style={{ display: 'block', fontWeight: 700 }}>{j.name}</span>
+                        <span style={{ display: 'block', fontSize: 12, color: T.dim }}>{j.prev ? `was ${num(j.prev.value)} on ${fmtDay(j.prev.date)}` : 'first value'}</span>
+                      </span>
+                    </button>
+                    <div>
+                      <span style={{ fontSize: 24, fontWeight: 800, letterSpacing: '-0.02em', color: j.col }}>{j.latest ? num(j.latest.value) : '—'}</span>{' '}
+                      <span style={{ fontSize: 12, color: T.dim }}>{j.unit}</span>
+                      <div style={{ fontSize: 12, fontWeight: 700, color: T.muted }}>{delta(j) || '—'}</div>
+                    </div>
+                    <div>
+                      <RangeBar j={j} />
+                      <div style={{ fontSize: 12, color: T.dim, marginTop: 4 }}>{j.band}</div>
+                    </div>
+                    <div>
+                      <span style={{ display: 'inline-block', fontSize: 11, fontWeight: 800, letterSpacing: '.06em', borderRadius: 6, padding: '3px 8px', color: cc, background: cb }}>{chip}</span>
+                      <div style={{ fontSize: 13, color: T.muted, marginTop: 5 }}>{j.ruleText}</div>
+                    </div>
+                    <div>
+                      {j.opts.length > 0 && !d && (
+                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                          {j.opts.map((o, i) => (
+                            <button key={o} className="mc-press" disabled={busy === j.key} onClick={() => decide(j, o)}
+                              style={{ border: `1px solid ${i === 0 ? T.lime : T.lineHi}`, background: i === 0 ? T.lime : 'transparent', color: i === 0 ? T.ink : T.text, borderRadius: 999, padding: '7px 12px', fontSize: 12, fontWeight: 800, cursor: 'pointer', fontFamily: 'inherit' }}>
+                              {o}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                      {d && (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 13 }}>
+                          <div style={{ display: 'flex', gap: 7, alignItems: 'center' }}><Dot size={8} /><span><b>You:</b> {d.choice}{d.via ? <span style={{ color: T.dim }}> · {d.via.toLowerCase()}</span> : null}</span></div>
+                          {d.did.slice(1).map((t) => <div key={t} style={{ display: 'flex', gap: 7, alignItems: 'flex-start', color: T.agent }}><span style={{ paddingTop: 5 }}><Diamond size={7} /></span>{t}</div>)}
+                        </div>
+                      )}
+                      {!j.opts.length && <div style={{ fontSize: 13, color: T.dim }}>{j.rs === 'noted' ? 'Nothing to decide. Reaches you if it repeats.' : 'Nothing to decide.'}</div>}
+                    </div>
+                    {isOpen && <Expanded j={j} id={id} />}
                   </div>
-                </>
-              ) : (
-                <div style={{ fontSize: 13, color: T.muted, marginTop: 4 }}>Two scored readings are needed to draw a line.</div>
-              )}
-            </Card>
-            <Card>
-              <Label style={{ marginBottom: 6 }}>What reaches you, and when</Label>
-              <div style={{ fontSize: 13, color: T.muted, lineHeight: 1.6 }}>
-                A safety risk in conversation emails you straight away. A plan line well short over
-                two weeks moves them up your panel and waits for your next look. Nothing else interrupts you.
+                );
+              })}
+            </div>
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(min(100%,380px),1fr))', gap: 18, marginTop: 18 }}>
+            <div style={{ background: T.card, border: `1px solid ${T.line}`, borderRadius: 16, padding: '20px 22px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <div style={{ flex: 1, fontSize: 11, fontWeight: 800, letterSpacing: '.14em', color: T.dim }}>YOUR ESCALATION RULES · THIS CYCLE</div>
+                <Link href="/clinician/settings" style={{ color: T.lime, fontWeight: 700, fontSize: 13, textDecoration: 'none' }}>Edit →</Link>
               </div>
-            </Card>
-          </>
-        }
-      />
+              <div style={{ display: 'flex', flexDirection: 'column', marginTop: 10, fontSize: 14 }}>
+                {([
+                  [`Outside optimal on ${rules?.out?.n ?? 2} readings in a row → you`, meter.filter((j) => j.rs === 'sent' && j.key !== 'Biological Age Score').length, T.orange, 'fired'],
+                  ['Outside what a meter can read → held for you', fired('held'), T.amber, 'fired'],
+                  [`Score rises more than ${rules?.rise?.n ?? 5} → you`, score?.rs === 'sent' ? 1 : 0, T.orange, 'fired'],
+                  ['Outside optimal once → noted, not sent', fired('noted'), T.muted, 'noted'],
+                ] as [string, number, string, string][]).map(([l, n, c, w]) => (
+                  <div key={l} style={{ display: 'flex', justifyContent: 'space-between', gap: 12, padding: '9px 0', borderBottom: `1px solid ${T.line}` }}>
+                    <span>{l}</span><b style={{ color: n ? c : T.dim, whiteSpace: 'nowrap' }}>{n ? `${n} ${w}` : '0'}</b>
+                  </div>
+                ))}
+                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, padding: '9px 0' }}><span>Safety risk in conversation → email at once</span><b style={{ color: T.dim }}>always on</b></div>
+              </div>
+            </div>
+            {!!kraft?.points?.length && (
+              <div style={{ background: T.card, border: `1px solid ${T.line}`, borderRadius: 16, padding: '20px 22px' }}>
+                <div style={{ fontSize: 11, fontWeight: 800, letterSpacing: '.14em', color: T.dim }}>KRAFT CURVE · CLINIC TEST{kraft.date ? `, ${fmtDay(kraft.date).toUpperCase()}` : ''}</div>
+                <div style={{ fontSize: 13, color: T.muted, marginTop: 6 }}>No rule judges this one. The pattern is yours to read.</div>
+                <div style={{ display: 'grid', gridTemplateColumns: `120px repeat(${kraft.points.length},1fr)`, gap: '6px 10px', marginTop: 14, fontSize: 14, fontVariantNumeric: 'tabular-nums' }}>
+                  <span style={{ color: T.dim, fontSize: 12 }}>minutes</span>
+                  {kraft.points.map((p, i) => <span key={i} style={{ color: T.dim, fontSize: 12 }}>{p.minute ?? '—'}</span>)}
+                  <span style={{ color: T.muted }}>Glucose, mmol/L</span>
+                  {kraft.points.map((p, i) => <b key={i}>{p.Glucose != null ? num(p.Glucose) : '—'}</b>)}
+                  <span style={{ color: T.muted }}>Insulin, µIU/mL</span>
+                  {kraft.points.map((p, i) => <b key={i}>{p.Insulin != null ? num(p.Insulin) : '—'}</b>)}
+                </div>
+              </div>
+            )}
+          </div>
+        </>
+      )}
+
+      {view === 'lab' && (
+        <>
+          <div style={{ display: 'flex', gap: 14, alignItems: 'center', flexWrap: 'wrap', marginTop: 18, padding: '14px 18px', border: `1px solid ${T.line}`, borderRadius: 14, background: T.card }}>
+            <span style={{ flex: 1, minWidth: 260, fontSize: 14, color: T.muted }}>From lab panels uploaded by you or another practitioner on {whose} care team, judged against the same optimal ranges. Meterbolic’s own meter markers are in the first view. Tap a marker for its trend.</span>
+            {lastLab && <span style={{ fontSize: 13, fontWeight: 700, color: (monthsAgo ?? 0) >= 3 ? T.amber : T.muted }}>Last lab panel {fmtDay(lastLab)}{monthsAgo ? `, ${monthsAgo} month${monthsAgo === 1 ? '' : 's'} ago` : ''}</span>}
+          </div>
+          <div style={{ background: T.card, border: `1px solid ${T.lineHi}`, borderRadius: 18, marginTop: 12, overflowX: 'auto' }}>
+            <div style={{ minWidth: 980 }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '190px 120px minmax(180px,1fr) 130px 230px 140px', gap: 18, padding: '14px 22px', borderBottom: `1px solid ${T.lineHi}`, ...eyebrow }}>
+                <span>MARKER</span><span>LATEST</span><span>AGAINST OPTIMAL</span><span>OPTIMAL</span><span>SOURCE</span><span>YOUR RULE</span>
+              </div>
+              {groups.length === 0 && <div style={{ padding: '18px 22px', color: T.muted }}>No lab panels uploaded for {name === 'them' ? 'this patient' : name} yet.</div>}
+              {groups.map(([g, list]) => (
+                <React.Fragment key={g}>
+                  <div style={{ padding: '16px 22px 6px', fontSize: 12, fontWeight: 800, letterSpacing: '.1em', color: T.lime }}>{g.toUpperCase()} <span style={{ color: T.dim, fontWeight: 600, letterSpacing: 0 }}>· {list.length}</span></div>
+                  {list.map((s) => {
+                    const j = judge(s, rules);
+                    const k = `lab:${s.name}`;
+                    const isOpen = open === k;
+                    const last = s.points[s.points.length - 1];
+                    const rule = j.rs === 'sent' ? ['Sent to you', T.orange] : j.rs === 'noted' ? ['Noted · once', T.muted] : j.rs === 'held' ? ['Held for you', T.amber] : ['Clear', T.lime];
+                    return (
+                      <div key={k} style={{ display: 'grid', gridTemplateColumns: '190px 120px minmax(180px,1fr) 130px 230px 140px', gap: '12px 18px', padding: '11px 22px', borderBottom: `1px solid ${T.line}`, alignItems: 'center', fontSize: 14, background: isOpen ? T.cardHi : 'transparent' }}>
+                        <button onClick={() => setOpen(isOpen ? null : k)} aria-expanded={isOpen}
+                          style={{ border: 0, background: 'none', padding: 0, textAlign: 'left', cursor: 'pointer', color: T.text, display: 'flex', gap: 9, alignItems: 'center', fontWeight: 600, fontSize: 14, fontFamily: 'inherit' }}>
+                          <Chev open={isOpen} />{s.display_name}
+                        </button>
+                        <span><b style={{ fontSize: 17, color: j.col }}>{last ? num(last.value) : '—'}</b> <span style={{ fontSize: 12, color: T.dim }}>{s.unit}</span></span>
+                        <RangeBar j={j} h={16} />
+                        <span style={{ color: T.muted, fontSize: 13 }}>{j.band.replace(/^optimal /, '')}</span>
+                        <span style={{ color: T.muted, fontSize: 13 }}>{last?.source || CAPTURE[last?.captured_by || ''] || 'lab panel'}{last ? ` · ${fmtDay(last.date)}` : ''}</span>
+                        <span style={{ fontSize: 12, fontWeight: 800, color: rule[1] }}>{rule[0]}</span>
+                        {isOpen && <Expanded j={j} id={id} />}
+                      </div>
+                    );
+                  })}
+                </React.Fragment>
+              ))}
+            </div>
+          </div>
+        </>
+      )}
     </Screen>
   );
 }

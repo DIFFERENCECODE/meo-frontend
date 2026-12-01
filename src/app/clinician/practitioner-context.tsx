@@ -26,9 +26,9 @@ export interface Profile { name?: string; email?: string; role?: string }
 /** Rule copy and the stepper bounds. `applied` says whether the panel uses it
  *  today; the rest are stored but MeO's defaults still decide the flag. */
 export const RULE_DEFS: { id: RuleId; pre: string; post?: string; min?: number; max?: number; step?: number; who: string; tone: 'lime' | 'hold' | 'agent' | 'warn'; applied: boolean; side: (r: Rule) => string }[] = [
-  { id: 'out', pre: 'Send me a biomarker when it’s outside optimal on', post: 'readings in a row', min: 1, max: 4, who: 'You decide', tone: 'lime', applied: false, side: (r) => `Outside optimal · ${r.n} in a row` },
+  { id: 'out', pre: 'Send me a biomarker when it’s outside optimal on', post: 'readings in a row', min: 1, max: 4, who: 'You decide', tone: 'lime', applied: true, side: (r) => `Outside optimal · ${r.n} in a row` },
   { id: 'held', pre: 'Hold back a value the device can’t plausibly read until I confirm it', who: 'Held for you', tone: 'hold', applied: true, side: () => 'Implausible values · held for you' },
-  { id: 'rise', pre: 'Send me the Biological Age Score when it rises by more than', post: 'points', min: 2, max: 10, who: 'You decide', tone: 'lime', applied: false, side: (r) => `Age Score · rise over ${r.n}` },
+  { id: 'rise', pre: 'Send me the Biological Age Score when it rises by more than', post: 'points', min: 2, max: 10, who: 'You decide', tone: 'lime', applied: true, side: (r) => `Age Score · rise over ${r.n}` },
   { id: 'short', pre: 'Move a patient up my panel when a plan line is well short for', post: 'days', min: 7, max: 28, step: 7, who: 'Panel order', tone: 'agent', applied: false, side: (r) => `Plan line short · ${r.n} days` },
   { id: 'contact', pre: 'MeO nudges a silent patient on its schedule. Send them to me at', post: 'weeks', min: 2, max: 10, who: 'MeO nudges, then you', tone: 'agent', applied: true, side: (r) => `No contact · ${r.n} weeks` },
   { id: 'quiet', pre: 'Pause all patient nudges from 24 Dec to 2 Jan', who: 'Quiet period', tone: 'agent', applied: true, side: () => 'Quiet period · 24 Dec to 2 Jan' },

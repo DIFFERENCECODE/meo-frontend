@@ -1,223 +1,260 @@
 'use client';
 
 /**
- * After the session (storyboard p06): what goes back into the patient's record.
+ * After the session (handoff v2, tab 4): what goes back into the record.
  *
- * The practitioner's note and plan lines are stored verbatim and attributed;
- * nothing here is drafted or rephrased by a model (see PostConsult's rationale
- * and app/services/practitioner_notes.py). Each line declares what checks it,
- * because a line nobody checks is a line nobody follows.
+ * Left: the practitioner's note (sent verbatim, under their name; MeO never
+ * writes or edits it), every plan line with Keep / Drop, lines proposed by
+ * voice waiting for Accept / Discard, and a row to add a line with what checks
+ * it. Right: what MeO will do once it is sent, computed from the lines, with
+ * the lines it can't check yet in amber.
+ *
+ * Overlaps ("MeO noticed") are found in code: two kept lines checked from the
+ * same source about the same habit. The practitioner decides; nothing merges.
  */
 
-import React, { useEffect, useState } from 'react';
-import { Check, Plus, X } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
 import { apiFetch } from '@/app/lib/auth';
-import { Btn, Card, Diamond, Dot, Label, Screen, T, firstName, useAuthed, usePatient } from '../../../ui';
+import { Diamond, Dot, Screen, T, firstName, useAuthed, usePatient } from '../../../ui';
 import { readProposed, writeProposed, type Proposed } from '../../../proposed';
 import { usePanel } from '../../../panel-context';
-import { Columns, Note, PatientHeader, SOURCE_LABEL, VERDICT, fmtDay, usePatientId } from '../shared';
+import { usePractitioner } from '../../../practitioner-context';
+import { PatientHeader, fmtDay, usePatientId, type Note } from '../shared';
 
-interface Draft { key: number; body: string; target: string; source: string }
+type Src = 'meals' | 'steps' | 'sleep' | 'readings' | 'none';
+interface Line { key: string; text: string; freq: string; src: Src; set: string; st: 'keep' | 'drop' | 'proposed' | 'new'; noteId?: number; from?: string }
+interface Life { nutrition: { status: string }; activity: { status: string; daily?: { sleep_hours: number | null; steps: number | null }[] } }
 
-const SOURCES = ['meals', 'steps', 'sleep', 'readings', 'none'];
-const blank = (key: number): Draft => ({ key, body: '', target: '', source: 'meals' });
+const SRC: [Src, string][] = [['meals', 'food log'], ['steps', 'step data'], ['sleep', 'sleep data'], ['readings', 'meter'], ['none', 'not checked automatically']];
+const SRC_LABEL = Object.fromEntries(SRC) as Record<Src, string>;
+const TOPIC = /dinner|supper|breakfast|lunch|snack|sleep|bed|steps?|walk|reading|test/i;
+const card: React.CSSProperties = { background: T.card, border: `1px solid ${T.line}`, borderRadius: 16, padding: '20px 22px' };
+const field: React.CSSProperties = { background: 'var(--pp-field)', border: `1px solid ${T.lineHi}`, borderRadius: 10, color: T.text, padding: '10px 12px', fontSize: 14, outline: 'none', minWidth: 0, fontFamily: 'inherit' };
 
-const field: React.CSSProperties = {
-  background: 'var(--mc-input-soft)', border: '1px solid rgba(var(--mc-fg-rgb),0.12)', borderRadius: 10,
-  color: T.text, fontFamily: 'inherit', fontSize: 13.5, padding: '9px 12px', outline: 'none', minWidth: 0,
-};
+function overlaps(l: Line, all: Line[]): string | null {
+  if (l.st === 'drop') return null;
+  const topic = l.text.match(TOPIC)?.[0]?.toLowerCase().replace(/s$/, '');
+  if (!topic) return null;
+  const same = all.filter((o) => o.key !== l.key && o.st !== 'drop' && o.src === l.src && o.text.match(TOPIC)?.[0]?.toLowerCase().replace(/s$/, '') === topic);
+  if (!same.length) return null;
+  return `Overlaps with ${same.map((o) => `“${o.text}”`).join(' and ')}. Your call.`;
+}
 
 export default function AfterPage() {
   const id = usePatientId();
   const patient = usePatient(id);
-  const notes = useAuthed<Note[]>(id ? `/api/clinician/${encodeURIComponent(id)}/notes` : null);
-  const { reload: reloadPanel } = usePanel();
   const name = firstName(patient.data?.patient_name);
+  const who = name === 'them' ? 'them' : name;
+  const notes = useAuthed<Note[]>(id ? `/api/clinician/${encodeURIComponent(id)}/notes` : null);
+  const life = useAuthed<Life>(id ? `/api/clinician/${encodeURIComponent(id)}/lifestyle?days=14` : null);
+  const { reload: reloadPanel } = usePanel();
+  const { settings } = usePractitioner();
+  const decisions = useAuthed<Record<string, { choice: string }>>(id ? `/api/practitioner/decisions/${encodeURIComponent(id)}` : null);
+  const agenda = Object.entries(decisions.data ?? {}).filter(([m, d]) => m !== 'panel' && d.choice === 'Discuss at session').map(([m]) => m);
 
   const [note, setNote] = useState('');
-  const [drafts, setDrafts] = useState<Draft[]>([blank(1)]);
+  const [lines, setLines] = useState<Line[]>([]);
+  const [nlText, setNlText] = useState('');
+  const [nlFreq, setNlFreq] = useState('');
+  const [nlSrc, setNlSrc] = useState<Src>('meals');
   const [sending, setSending] = useState(false);
-  const [sent, setSent] = useState<string | null>(null);
+  const [sentAt, setSentAt] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const [proposed, setProposed] = useState<Proposed[]>([]);
-  useEffect(() => { if (id) setProposed(readProposed(id)); }, [id]);
-  const dropProposed = (p: Proposed) => { const next = proposed.filter((x) => x.key !== p.key); setProposed(next); writeProposed(id, next); };
-  const acceptProposed = (p: Proposed) => {
-    setDrafts((ds) => [...ds.filter((d) => d.body.trim()), { key: p.key, body: p.body, target: p.target || '', source: p.source }]);
-    dropProposed(p);
+  // Existing plan lines (Keep by default) plus voice proposals waiting for a call.
+  useEffect(() => {
+    if (!notes.data || !id) return;
+    const existing: Line[] = notes.data.filter((n) => n.kind === 'plan').map((n) => ({
+      key: `n${n.id}`, noteId: n.id, text: n.body, freq: n.target || '', src: (n.source || 'none') as Src, set: fmtDay(n.created_at), st: 'keep',
+    }));
+    const prop: Line[] = readProposed(id).map((p: Proposed) => ({
+      key: `p${p.key}`, text: p.body, freq: p.target || '', src: (p.source || 'none') as Src, set: 'today', st: 'proposed', from: 'From your voice note',
+    }));
+    setLines((cur) => [...existing, ...prop, ...cur.filter((l) => l.st === 'new')]);
+  }, [notes.data, id]);
+
+  const setSt = (key: string, st: Line['st']) => setLines((ls) => ls.map((l) => (l.key === key ? { ...l, st } : l)));
+  const discardProposed = (l: Line) => {
+    setLines((ls) => ls.filter((x) => x.key !== l.key));
+    writeProposed(id, readProposed(id).filter((p) => `p${p.key}` !== l.key));
   };
-  const decisions = useAuthed<Record<string, { choice: string }>>(id ? `/api/practitioner/decisions/${encodeURIComponent(id)}` : null);
-  const agenda = Object.entries(decisions.data ?? {}).filter(([, d]) => d.choice === 'Discuss at session').map(([m]) => m);
+  const addLine = () => {
+    if (!nlText.trim()) return;
+    setLines((ls) => [...ls, { key: `x${Date.now()}`, text: nlText.trim(), freq: nlFreq.trim(), src: nlSrc, set: 'today', st: 'new' }]);
+    setNlText(''); setNlFreq('');
+  };
 
-  const ready = drafts.filter((d) => d.body.trim());
-  const canSend = (note.trim() || ready.length) && !sending;
-  const update = (key: number, patch: Partial<Draft>) =>
-    setDrafts((ds) => ds.map((d) => (d.key === key ? { ...d, ...patch } : d)));
-
-  const post = async (payload: object) => {
-    const res = await apiFetch(`/api/clinician/${id}/note`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
+  const sleepOn = (life.data?.activity.daily ?? []).some((d) => d.sleep_hours != null);
+  const stepsOn = (life.data?.activity.daily ?? []).some((d) => d.steps != null);
+  const shared = life.data ? life.data.nutrition.status !== 'not_shared' : true;
+  const willDo = useMemo(() => {
+    const kept = lines.filter((l) => l.st === 'keep' || l.st === 'new');
+    const out: { t: string; amber?: boolean }[] = kept.map((l) => {
+      const f = l.freq ? ` (${l.freq})` : '';
+      if (l.src === 'none') return { t: `Show “${l.text}” on ${who === 'them' ? 'their' : `${who}’s`} plan. Nothing checks it, so MeO won’t count it.`, amber: true };
+      if (!shared && l.src !== 'readings') return { t: `Can’t check “${l.text}” yet: ${who} hasn’t shared lifestyle data with you.`, amber: true };
+      if (l.src === 'sleep' && !sleepOn) return { t: `Can’t check “${l.text}” yet: sleep isn’t connected. It shows, uncounted, until it is.`, amber: true };
+      if (l.src === 'steps' && !stepsOn) return { t: `Can’t check “${l.text}” yet: no step data has arrived. It shows, uncounted, until it does.`, amber: true };
+      return { t: `Check “${l.text}”${f} from ${who === 'them' ? 'their' : 'the'} ${SRC_LABEL[l.src]}.` };
     });
-    if (!res.ok) {
-      const d = await res.json().catch(() => ({}));
-      throw new Error(d.detail || d.error || `The record refused it (${res.status}).`);
+    if (kept.length) {
+      out.push({ t: `Nudge ${who} when a line goes quiet, under your reminder rules.` });
+      out.push({ t: `Move ${who} up your panel if a line is well short for ${settings?.rules.short.n ?? 14} days.` });
+      out.push({ t: `Explain the lines in ${who === 'them' ? 'their' : 'the'} assistant, in your words. Never change one.` });
     }
-  };
+    return out;
+  }, [lines, who, sleepOn, stepsOn, shared, settings]);
+
+  const toSend = lines.filter((l) => l.st === 'new');
+  const toDrop = lines.filter((l) => l.st === 'drop' && l.noteId);
+  const pendingProposals = lines.filter((l) => l.st === 'proposed').length;
+  const canSend = note.trim().length > 0 && !sending;
 
   const send = async () => {
-    setSending(true);
-    setError(null);
-    setSent(null);
+    setSending(true); setError(null);
     try {
-      if (note.trim()) await post({ body: note.trim(), kind: 'note' });
-      for (const d of ready) {
-        await post({ body: d.body.trim(), kind: 'plan', target: d.target.trim() || null, source: d.source });
+      const post = async (payload: object) => {
+        const r = await apiFetch(`/api/clinician/${id}/note`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+        if (!r.ok) { const d = await r.json().catch(() => ({})); throw new Error(d.detail || `The record refused it (${r.status}).`); }
+      };
+      await post({ body: note.trim(), kind: 'note' });
+      for (const l of toSend) await post({ body: l.text, kind: 'plan', target: l.freq || null, source: l.src });
+      for (const l of toDrop) {
+        const r = await apiFetch(`/api/practitioner/notes/${encodeURIComponent(id)}/${l.noteId}/drop`, { method: 'POST' });
+        if (!r.ok) { const d = await r.json().catch(() => ({})); throw new Error(`“${l.text}”: ${d.detail || 'couldn’t be dropped'}`); }
       }
-      const n = ready.length;
-      setSent(`Sent to ${name}'s record: ${note.trim() ? 'your note' : ''}${note.trim() && n ? ' and ' : ''}${n ? `${n} plan line${n === 1 ? '' : 's'}` : ''}.`);
+      // Accepted proposals were sent as new lines; clear them from the voice queue.
+      writeProposed(id, readProposed(id).filter((p) => !lines.some((l) => l.key === `p${p.key}` && l.st === 'new')));
+      setSentAt(new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }));
       setNote('');
-      setDrafts([blank(Date.now())]);
+      setLines((ls) => ls.filter((l) => l.st !== 'new' && l.st !== 'drop'));
       notes.reload();
       reloadPanel();
-    } catch (e: any) {
-      setError(`${e.message} Nothing after that point was sent; check the record and try again.`);
+    } catch (e) {
+      setError(`${(e as Error).message} Anything before that point was sent; check the record before trying again.`);
     } finally {
       setSending(false);
     }
   };
 
-  const active = (notes.data ?? []);
-  const activePlan = active.filter((n) => n.kind === 'plan');
-
   return (
-    <Screen
-      header={
-        <PatientHeader id={id} title="After the session" sub={(nm) => `${nm} · what goes back into their record`} />
-      }
-    >
-      <Columns
-        left={
-          <>
-            <Card>
-              <Label color={T.lime} style={{ marginBottom: 10 }}>Your note to {name}</Label>
-              <textarea
-                value={note}
-                onChange={(e) => setNote(e.target.value)}
-                rows={4}
-                aria-label={`Your note to ${name}`}
-                placeholder="In your words. They see it exactly as written, with your name on it."
-                style={{ ...field, width: '100%', boxSizing: 'border-box', resize: 'vertical', lineHeight: 1.55, fontSize: 14.5, padding: '12px 16px' }}
-              />
-            </Card>
+    <Screen header={<PatientHeader id={id} title="After the session" sub={(nm) => `${nm} · what goes back into their record`} />}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(min(100%,340px),1fr))', gap: 32, alignItems: 'start' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+          <div>
+            <div style={{ fontSize: 11, fontWeight: 800, letterSpacing: '.14em', color: T.lime }}>AFTER THE SESSION · WHAT GOES BACK INTO {who === 'them' ? 'THEIR' : `${who.toUpperCase()}’S`} RECORD</div>
+            <div style={{ fontSize: 24, fontWeight: 800, letterSpacing: '-0.01em', marginTop: 8 }}>Your words, and the lines MeO will hold {who} to</div>
+          </div>
 
-            <Card>
-              <Label color={T.lime} style={{ marginBottom: 6 }}>What MeO will hold {name} to</Label>
-              <div style={{ fontSize: 12, color: T.dim, marginBottom: 8 }}>
-                One line per habit. Say what checks it, so the line can report how it&apos;s going.
-              </div>
-              {drafts.map((d, i) => (
-                <div key={d.key} style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: '10px 0', borderTop: i ? `1px solid ${T.rowBorder}` : undefined }}>
-                  <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                    <div style={{ width: 24, height: 24, flex: 'none', borderRadius: 7, display: 'flex', alignItems: 'center', justifyContent: 'center', background: d.body.trim() ? 'rgba(var(--mc-accent-rgb),0.18)' : 'rgba(var(--mc-fg-rgb),0.06)' }}>
-                      <Check size={14} color={d.body.trim() ? T.lime : T.dim} aria-hidden />
+          <section style={card}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 11, fontWeight: 800, letterSpacing: '.14em', color: T.lime }}><Dot size={8} />YOUR NOTE TO {who.toUpperCase()}</div>
+            <textarea value={note} onChange={(e) => setNote(e.target.value)} aria-label={`Your note to ${who}`}
+              placeholder={`In your words. ${who === 'them' ? 'They see' : `${who} sees`} it exactly as written, with your name on it. MeO doesn't write or edit this.`}
+              style={{ ...field, width: '100%', boxSizing: 'border-box', minHeight: 120, marginTop: 12, borderRadius: 12, padding: '14px 16px', fontSize: 16, lineHeight: 1.55, resize: 'vertical' }} />
+          </section>
+
+          <section style={card}>
+            <div style={{ fontSize: 11, fontWeight: 800, letterSpacing: '.14em', color: T.dim }}>PLAN LINES</div>
+            <div style={{ fontSize: 14, color: T.muted, marginTop: 4 }}>One line per habit, each with what checks it so the line can report how it’s going.</div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 14 }}>
+              {notes.loading && !notes.data && <div style={{ color: T.muted, fontSize: 14 }}>Reading the plan…</div>}
+              {notes.data && lines.length === 0 && <div style={{ color: T.muted, fontSize: 14 }}>No plan lines yet. Add the first below.</div>}
+              {lines.map((l) => {
+                const flag = overlaps(l, lines);
+                const proposed = l.st === 'proposed';
+                const dropped = l.st === 'drop';
+                return (
+                  <div key={l.key} className="mc-enter" style={{ border: proposed ? `1px dashed ${T.lime}` : `1px solid ${T.line}`, borderRadius: 12, padding: '12px 14px' }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0,1fr) auto', gap: 12, alignItems: 'center' }}>
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ fontWeight: 700, color: dropped ? T.dim : T.text, textDecoration: dropped ? 'line-through' : 'none' }}>{l.text}{l.freq && <span style={{ fontWeight: 500, color: T.muted }}> · {l.freq}</span>}</div>
+                        <div style={{ fontSize: 12, color: T.dim, marginTop: 2 }}>checked from {SRC_LABEL[l.src]} · {l.st === 'new' ? 'new, sends with your note' : `set ${l.set}`}</div>
+                      </div>
+                      {proposed ? (
+                        <div style={{ display: 'flex', gap: 6 }}>
+                          <button className="mc-press" onClick={() => setSt(l.key, 'new')} style={{ border: 0, borderRadius: 999, padding: '7px 12px', fontSize: 12, fontWeight: 800, cursor: 'pointer', background: T.lime, color: T.ink, fontFamily: 'inherit' }}>Accept</button>
+                          <button className="mc-press" onClick={() => discardProposed(l)} style={{ border: `1px solid ${T.lineHi}`, borderRadius: 999, padding: '7px 12px', fontSize: 12, fontWeight: 800, cursor: 'pointer', background: 'transparent', color: T.text, fontFamily: 'inherit' }}>Discard</button>
+                        </div>
+                      ) : (
+                        <div role="radiogroup" aria-label={`${l.text}: keep or drop`} style={{ display: 'flex', gap: 3, padding: 3, border: `1px solid ${T.line}`, borderRadius: 999 }}>
+                          {(['keep', 'drop'] as const).map((k) => {
+                            const on = k === 'keep' ? !dropped : dropped;
+                            return (
+                              <button key={k} role="radio" aria-checked={on} onClick={() => (l.st === 'new' && k === 'drop' ? setLines((ls) => ls.filter((x) => x.key !== l.key)) : setSt(l.key, k === 'keep' ? (l.noteId ? 'keep' : 'new') : 'drop'))}
+                                style={{ border: 0, borderRadius: 999, padding: '5px 12px', fontSize: 12, fontWeight: 800, cursor: 'pointer', fontFamily: 'inherit', background: on ? (k === 'keep' ? T.lime : T.warnSoft) : 'transparent', color: on ? (k === 'keep' ? T.ink : T.orange) : T.muted }}>
+                                {k === 'keep' ? 'Keep' : 'Drop'}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
                     </div>
-                    <input value={d.body} onChange={(e) => update(d.key, { body: e.target.value })} placeholder="Dinner before 21:00"
-                      aria-label="Plan line" style={{ ...field, flex: 1 }} />
-                    <input value={d.target} onChange={(e) => update(d.key, { target: e.target.value })} placeholder="4 nights a week"
-                      aria-label="How often" style={{ ...field, width: 170 }} />
-                    {drafts.length > 1 && (
-                      <button aria-label="Remove this line" className="mc-press" onClick={() => setDrafts((ds) => ds.filter((x) => x.key !== d.key))}
-                        style={{ background: 'transparent', border: 0, color: T.dim, cursor: 'pointer', padding: 4 }}>
-                        <X size={16} />
-                      </button>
-                    )}
+                    {proposed && <div style={{ display: 'flex', gap: 7, alignItems: 'center', fontSize: 12, color: T.lime, marginTop: 6 }}><Dot size={7} />Proposed · {l.from} · waiting for you</div>}
+                    {flag && <div style={{ display: 'flex', gap: 7, alignItems: 'center', fontSize: 12, color: T.agent, marginTop: 6 }}><Diamond size={6} />MeO noticed: {flag}</div>}
                   </div>
-                  <div role="radiogroup" aria-label="Checked against" style={{ display: 'flex', gap: 6, flexWrap: 'wrap', paddingLeft: 32 }}>
-                    {SOURCES.map((s) => (
-                      <button key={s} role="radio" aria-checked={d.source === s} className="mc-press" onClick={() => update(d.key, { source: s })}
-                        style={{
-                          fontSize: 11.5, fontWeight: 600, fontFamily: 'inherit', cursor: 'pointer', borderRadius: 999, padding: '4px 11px',
-                          color: d.source === s ? T.ink : T.muted, background: d.source === s ? T.lime : T.chip,
-                          border: `1px solid ${d.source === s ? T.lime : T.chipBorder}`,
-                        }}>
-                        {SOURCE_LABEL[s]}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              ))}
-              {proposed.map((p) => (
-                <div key={p.key} style={{ margin: '8px 0', padding: '12px 14px', border: `1px dashed ${T.lime}`, borderRadius: 12 }}>
-                  <div style={{ fontSize: 14.5, fontWeight: 700 }}>{p.body}{p.target ? <span style={{ color: T.lime }}> · {p.target}</span> : null}</div>
-                  <div style={{ fontSize: 12, color: T.dim, marginTop: 2 }}>{SOURCE_LABEL[p.source] ?? p.source}</div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
-                    <Dot size={8} /><span style={{ fontSize: 12, color: T.muted, marginRight: 6 }}>Proposed · from your voice note · waiting for you</span>
-                    <button className="mc-press" onClick={() => acceptProposed(p)} style={{ borderRadius: 999, padding: '6px 13px', fontSize: 12, fontWeight: 800, cursor: 'pointer', fontFamily: 'inherit', background: T.lime, color: T.ink, border: `1px solid ${T.lime}` }}>Accept</button>
-                    <button className="mc-press" onClick={() => dropProposed(p)} style={{ borderRadius: 999, padding: '6px 13px', fontSize: 12, fontWeight: 800, cursor: 'pointer', fontFamily: 'inherit', background: 'transparent', color: T.text, border: `1px solid ${T.lineHi}` }}>Discard</button>
-                  </div>
-                </div>
-              ))}
-              <button className="mc-press" onClick={() => setDrafts((ds) => [...ds, blank(Date.now())])}
-                style={{ display: 'inline-flex', alignItems: 'center', gap: 6, marginTop: 6, background: 'transparent', border: 0, color: T.lime, fontSize: 13, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit', padding: '6px 0' }}>
-                <Plus size={15} /> Add a line
-              </button>
-            </Card>
-
-            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-              <Btn primary onClick={send} disabled={!canSend}>{sending ? 'Sending…' : `Send to ${name}'s record`}</Btn>
-              {sent && <span role="status" style={{ fontSize: 13, color: T.lime }}>{sent}</span>}
-              {error && <span role="alert" style={{ fontSize: 13, color: T.orange }}>{error}</span>}
+                );
+              })}
             </div>
-          </>
-        }
-        right={
-          <>
-            {agenda.length > 0 && (
-              <Card>
-                <Label color={T.lime} style={{ marginBottom: 6 }}>Your agenda for this session</Label>
-                {agenda.map((m) => (
-                  <div key={m} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 0', borderTop: `1px solid ${T.rowBorder}`, fontSize: 14 }}><Dot size={8} />{m}: discuss</div>
-                ))}
-                <div style={{ fontSize: 12, color: T.dim, marginTop: 6 }}>From your calls in Review.</div>
-              </Card>
-            )}
-            <Card style={{ background: T.agentSoft }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 9, marginBottom: 6 }}><Diamond /><Label color={T.agent}>When you send, MeO will</Label></div>
-              <div style={{ fontSize: 13, color: T.muted, lineHeight: 1.6 }}>
-                Put each line on {name === 'them' ? 'their' : `${name}'s`} plan, in your words and under your name.
-                Explain the lines when asked, and never change them: a change is yours to make.
-                Count each checked line from their data, and move them up your panel if a line is well short over two weeks.
-                Lines with no check are shown, not counted.
+            <div style={{ borderTop: `1px solid ${T.line}`, marginTop: 16, paddingTop: 16 }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0,1.6fr) minmax(0,1fr) auto', gap: 8 }}>
+                <input value={nlText} onChange={(e) => setNlText(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && addLine()} placeholder="New line, e.g. Dinner before 21:00" aria-label="New plan line" style={field} />
+                <input value={nlFreq} onChange={(e) => setNlFreq(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && addLine()} placeholder="4 nights a week" aria-label="How often" style={field} />
+                <button className="mc-press" onClick={addLine} disabled={!nlText.trim()} style={{ border: `1px solid ${T.lime}`, background: 'transparent', color: T.lime, borderRadius: 10, padding: '0 16px', fontWeight: 800, fontSize: 13, cursor: nlText.trim() ? 'pointer' : 'default', opacity: nlText.trim() ? 1 : 0.6, fontFamily: 'inherit' }}>+ Add line</button>
               </div>
-            </Card>
-            <Card>
-              <Label style={{ marginBottom: 6 }}>Already in their record</Label>
-              {activePlan.length === 0 && active.length === 0 ? (
-                <div style={{ fontSize: 13, color: T.muted }}>Nothing yet.</div>
-              ) : (
-                active.map((n) => {
-                  const v = n.kind === 'plan' ? VERDICT[n.progress?.status ?? ''] : null;
-                  return (
-                    <div key={n.id} style={{ padding: '7px 0', borderTop: `1px solid ${T.rowBorder}` }}>
-                      <div style={{ fontSize: 13, color: T.text, lineHeight: 1.45 }}>
-                        {n.kind === 'plan' ? n.body : `"${n.body.length > 140 ? `${n.body.slice(0, 140)}…` : n.body}"`}
-                        {n.target ? <span style={{ color: T.lime }}>: {n.target}</span> : null}
-                      </div>
-                      <div style={{ fontSize: 11.5, color: T.dim, marginTop: 2 }}>
-                        {n.practitioner_name || 'Practitioner'} · {fmtDay(n.created_at)}
-                        {v && <span style={{ color: v.color }}> · {v.label}</span>}
-                      </div>
-                    </div>
-                  );
-                })
-              )}
-            </Card>
-          </>
-        }
-      />
+              <div role="radiogroup" aria-label="Checked from" style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 10 }}>
+                {SRC.map(([k, l]) => (
+                  <button key={k} role="radio" aria-checked={nlSrc === k} className="mc-press" onClick={() => setNlSrc(k)}
+                    style={{ border: `1px solid ${nlSrc === k ? T.lime : T.lineHi}`, background: nlSrc === k ? T.lime : 'transparent', color: nlSrc === k ? T.ink : T.text, borderRadius: 999, padding: '6px 12px', fontSize: 12, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit' }}>
+                    {k === 'none' ? l : `checked from ${l}`}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </section>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap' }}>
+            {sentAt && !note ? (
+              <div role="status" style={{ display: 'flex', alignItems: 'center', gap: 10, fontWeight: 700 }}><Dot size={10} />Sent by you at {sentAt}, under your name. MeO has taken it from here.</div>
+            ) : (
+              <>
+                <button className="mc-press" onClick={send} disabled={!canSend}
+                  style={{ border: 0, borderRadius: 999, padding: '14px 24px', fontSize: 15, fontWeight: 800, fontFamily: 'inherit', background: canSend ? T.lime : T.cardHi, color: canSend ? T.ink : T.dim, cursor: canSend ? 'pointer' : 'default' }}>
+                  {sending ? 'Sending…' : `Send to ${who === 'them' ? 'their' : `${who}’s`} record`}
+                </button>
+                <span style={{ fontSize: 13, color: T.muted }}>
+                  {!note.trim() ? 'Write your note first. It goes out exactly as written, under your name.'
+                    : `Your note${toSend.length ? `, ${toSend.length} new line${toSend.length === 1 ? '' : 's'}` : ''}${toDrop.length ? `, ${toDrop.length} dropped` : ''}.${pendingProposals ? ` ${pendingProposals} proposal${pendingProposals === 1 ? '' : 's'} not accepted won’t be sent.` : ''}`}
+                </span>
+              </>
+            )}
+            {error && <span role="alert" style={{ fontSize: 13, color: T.orange, flexBasis: '100%' }}>{error}</span>}
+          </div>
+        </div>
+
+        <aside style={{ background: T.agentSoft, border: `1px solid ${T.line}`, borderRadius: 16, padding: '20px 22px', position: 'sticky', top: 24 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 9, fontSize: 11, fontWeight: 800, letterSpacing: '.14em', color: T.agent }}><Diamond size={8} />{sentAt ? 'MEO IS NOW' : 'WHEN YOU SEND, MEO WILL'}</div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 14 }}>
+            {willDo.length === 0 && <div style={{ fontSize: 14, color: T.muted }}>Pass your note on, exactly as written. With no plan lines, there is nothing to check.</div>}
+            {willDo.map((w) => (
+              <div key={w.t} style={{ display: 'grid', gridTemplateColumns: '12px minmax(0,1fr)', gap: 10, fontSize: 14, lineHeight: 1.5 }}>
+                <span style={{ width: 6, height: 6, marginTop: 8, transform: 'rotate(45deg)', background: w.amber ? T.amber : T.agent }} />
+                <span style={{ color: T.text }}>{w.t}</span>
+              </div>
+            ))}
+          </div>
+          {agenda.length > 0 && (
+            <div style={{ borderTop: `1px solid ${T.line}`, marginTop: 16, paddingTop: 14 }}>
+              <div style={{ fontSize: 11, fontWeight: 800, letterSpacing: '.14em', color: T.lime, display: 'flex', alignItems: 'center', gap: 8 }}><Dot size={7} />ON YOUR AGENDA, FROM REVIEW</div>
+              {agenda.map((m) => <div key={m} style={{ fontSize: 14, marginTop: 6 }}>{m}: discuss</div>)}
+            </div>
+          )}
+          <div style={{ borderTop: `1px solid ${T.line}`, marginTop: 16, paddingTop: 14, fontSize: 14, color: T.muted }}>
+            Any change to a line is yours to make. {who === 'them' ? 'Their' : `${who}’s`} assistant explains lines and never edits them.
+          </div>
+          <Link href={`/clinician/patients/${id}/between#bloods`} style={{ display: 'inline-block', marginTop: 12, color: T.lime, fontWeight: 700, fontSize: 14, textDecoration: 'none' }}>Before you set lines: their bloods beside lifestyle →</Link>
+        </aside>
+      </div>
     </Screen>
   );
 }

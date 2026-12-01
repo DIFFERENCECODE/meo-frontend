@@ -39,6 +39,9 @@ export interface PlanProgress {
   qualifying_days?: number;
   expected?: number | null;
   window_days?: number;
+  /** Per-day verdicts ("met" | "short") from marks_from to today; absent = nothing recorded. */
+  marks?: Record<string, 'met' | 'short'>;
+  marks_from?: string;
 }
 
 /**

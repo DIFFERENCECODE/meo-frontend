@@ -43,7 +43,9 @@ export interface PanelRow {
   /** A lab marker outside optimal and further out than the reading before. */
   moving_away?: { display_name: string; value: number; unit: string; range: string; direction: string } | null;
   /** Quiet, but under the practitioner's contact rule: MeO is still nudging. */
-  chasing?: { quiet_days: number; reaches_you_in: number; not_started: boolean } | null;
+  chasing?: { quiet_days: number; reaches_you_in: number; not_started: boolean; extended?: boolean } | null;
+  /** ISO date the practitioner paused MeO's nudges for this patient, from the panel. */
+  paused?: string | null;
   /** Which of the practitioner's rules put this row on the panel. */
   rules_fired?: string[];
 }
