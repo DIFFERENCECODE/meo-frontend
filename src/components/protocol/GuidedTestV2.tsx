@@ -26,12 +26,16 @@ const C = {
 
 /** Optimal ranges (app/services/biomarkers.py) and review ranges (app/services/plausibility.py). */
 const MARKERS = [
-  { k: 'tg', name: 'Triglycerides', bang: 'Triglyceride', band: [0, 1.0], target: 'under 1.0', plaus: [0.2, 10], required: true },
+  { k: 'tc', name: 'Total cholesterol (TC)', bang: 'Cholesterol', band: [3.5, 5.0], target: '3.5 to 5.0', plaus: [1.5, 15], required: false },
   { k: 'hdl', name: 'HDL cholesterol', bang: 'HDL', band: [1.6, 99], target: 'over 1.6', plaus: [0.4, 3.5], required: true },
+  { k: 'tg', name: 'Triglycerides', bang: 'Triglyceride', band: [0, 1.0], target: 'under 1.0', plaus: [0.2, 10], required: true },
   { k: 'ldl', name: 'LDL cholesterol', bang: 'LDL', band: [1.5, 3.0], target: '1.5 to 3.0', plaus: [0.3, 10], required: true },
   { k: 'glu', name: 'Fasting glucose', bang: 'Glucose', band: [3.9, 5.0], target: '3.9 to 5.0', plaus: [2.5, 25], required: false },
 ] as const;
 type MK = (typeof MARKERS)[number]['k'];
+/** The meter shows "Lo" or "Hi" when a value is outside what its strip can measure. */
+type Beyond = 'lo' | 'hi' | null;
+const LIPIDS: MK[] = ['tc', 'hdl', 'tg', 'ldl'];
 
 const BODY = [
   { k: 'weight', label: 'Weight', unit: 'kg', bang: 'Weight', range: [30, 300] },
@@ -144,7 +148,8 @@ export function GuidedTestV2() {
   const [checks, setChecks] = useState([false, false, false]);
   const [timer, setTimer] = useState(0);
   const [timing, setTiming] = useState(false);
-  const [vals, setVals] = useState<Record<MK, string>>({ tg: '', hdl: '', ldl: '', glu: '' });
+  const [vals, setVals] = useState<Record<MK, string>>({ tc: '', tg: '', hdl: '', ldl: '', glu: '' });
+  const [beyond, setBeyond] = useState<Record<MK, Beyond>>({ tc: null, tg: null, hdl: null, ldl: null, glu: null });
   const [body, setBody] = useState<Record<BK, string>>({ weight: '', waist: '', height: '' });
   const [sex, setSex] = useState<'male' | 'female' | ''>('');
   const [birthYear, setBirthYear] = useState('');
@@ -202,8 +207,14 @@ export function GuidedTestV2() {
   const fields = MARKERS.map((m) => {
     const raw = vals[m.k];
     const n = num(raw);
+    const out = beyond[m.k];
     let note = '', color = C.mut, held = false, border = C.ctl;
-    if (raw) {
+    if (out) {
+      note = out === 'lo'
+        ? 'Your meter shows Lo: below the lowest value it can measure. No number is saved for it, so it’s left off this reading.'
+        : 'Your meter shows Hi: above the highest value it can measure. No number is saved for it, so it’s left off this reading.';
+      color = C.body;
+    } else if (raw) {
       if (Number.isNaN(n)) { note = 'Numbers only, like 1.4'; color = C.orange; border = C.orange; }
       else if (n < m.plaus[0] || n > m.plaus[1]) {
         held = true; border = C.teal; color = '#d7e2dd';
@@ -214,17 +225,22 @@ export function GuidedTestV2() {
         color = ok ? C.lime : C.orange;
       }
     }
-    return { ...m, raw, n, note, color, held, border };
+    return { ...m, raw: out ? '' : raw, n, note, color, held, border, out };
   });
-  const lipidsOk = fields.filter((f) => f.required).every((f) => f.raw && !Number.isNaN(f.n));
-  const gluOk = !fields[3].raw || !Number.isNaN(fields[3].n);
+  const byK = (k: MK) => fields.find((f) => f.k === k)!;
+  const filled = (f: (typeof fields)[number]) => !!f.out || (!!f.raw && !Number.isNaN(f.n));
+  const lipidsOk = fields.filter((f) => f.required).every(filled)
+    && fields.filter((f) => !f.required).every((f) => !f.raw || !Number.isNaN(f.n));
+  const gluOk = !byK('glu').raw || !Number.isNaN(byK('glu').n);
+  // A typing check, not a measurement: TC/HDL is just the two divided.
+  const tcHdl = (() => { const t = byK('tc'), h = byK('hdl'); return t.raw && h.raw && !Number.isNaN(t.n) && !Number.isNaN(h.n) && h.n > 0 ? t.n / h.n : null; })();
   const bodyOk = BODY.every((b) => { const n = num(body[b.k]); return !Number.isNaN(n) && n >= b.range[0] && n <= b.range[1]; })
     && !!sex && /^(19|20)\d{2}$/.test(birthYear);
 
   const canNext = [fast != null, true, timer >= WAIT, lipidsOk && gluOk, bodyOk][gs];
   const nextLabel = status === 'sent' ? 'Back to My record'
     : [ 'Continue', 'Continue', timer >= WAIT ? 'Continue' : 'Waiting for the meter',
-        lipidsOk && gluOk ? 'Continue' : 'Enter the three lipid values',
+        lipidsOk && gluOk ? 'Continue' : 'Enter HDL, TG and LDL',
         status === 'saving' ? 'Adding…' : fast === 'less' ? 'Add as not fasted' : 'Add to my record'][gs];
 
   const save = useCallback(async () => {
@@ -261,6 +277,7 @@ export function GuidedTestV2() {
       setStatus('error');
     }
   }, [fields, body, sex, birthYear, fast]);
+  const toggleBeyond = (k: MK, v: Beyond) => setBeyond((b) => ({ ...b, [k]: b[k] === v ? null : v }));
 
   const next = () => {
     if (status === 'sent') { router.push('/'); return; }
@@ -418,9 +435,16 @@ export function GuidedTestV2() {
                           </span>
                         </label>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                          <input id={`gt-${f.k}`} value={f.raw} inputMode="decimal" placeholder={f.required ? '0.0' : 'optional'} aria-label={f.name}
+                          {LIPIDS.includes(f.k) && (['lo', 'hi'] as const).map((v) => (
+                            <button key={v} type="button" className="gt-press" onClick={() => toggleBeyond(f.k, v)} aria-pressed={f.out === v}
+                              title={v === 'lo' ? 'The meter shows Lo instead of a number' : 'The meter shows Hi instead of a number'}
+                              style={{ minHeight: 40, padding: '0 12px', borderRadius: 999, fontSize: 13, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit', border: `1px solid ${f.out === v ? C.lime : C.ctl}`, background: f.out === v ? '#2b4c3b' : 'transparent', color: C.ink }}>
+                              {v === 'lo' ? 'Lo' : 'Hi'}
+                            </button>
+                          ))}
+                          <input id={`gt-${f.k}`} value={f.out ? (f.out === 'lo' ? 'Lo' : 'Hi') : f.raw} disabled={!!f.out} inputMode="decimal" placeholder={f.required ? '0.0' : 'optional'} aria-label={f.name}
                             onChange={(e) => { const v = e.target.value; setVals((s) => ({ ...s, [f.k]: v })); }}
-                            style={{ ...field, border: `1px solid ${f.border}`, fontSize: f.raw ? 20 : 15 }} />
+                            style={{ ...field, border: `1px solid ${f.border}`, fontSize: f.raw || f.out ? 20 : 15, opacity: f.out ? 0.75 : 1 }} />
                           <span style={{ width: 58, fontSize: 13, color: C.mut }}>mmol/L</span>
                         </div>
                       </div>
@@ -434,7 +458,8 @@ export function GuidedTestV2() {
                   ))}
                 </div>
                 <span style={{ fontSize: 14, lineHeight: 1.45, color: C.mut, textWrap: 'pretty' }}>
-                  Your meter also shows TC and TC/HDL. You don’t need to type those. Your lipid meter doesn’t measure glucose: without a fasting glucose this reading is saved, but it can’t give an Age Score.
+                  {tcHdl != null && <>TC/HDL works out at <b style={{ color: C.ink }}>{tcHdl.toFixed(2)}</b>. If your meter shows a very different TC/HDL, check the numbers you typed. </>}
+                  If your meter shows Lo or Hi instead of a number, tap Lo or Hi next to that marker. Your lipid meter doesn’t measure glucose: without a fasting glucose this reading is saved, but it can’t give an Age Score.
                 </span>
               </>
             )}
@@ -443,11 +468,11 @@ export function GuidedTestV2() {
               <>
                 <h2 style={{ margin: 0, fontSize: 26, fontWeight: 600 }}>Check, then add it to your record</h2>
                 <div style={{ display: 'flex', flexDirection: 'column' }}>
-                  {fields.filter((f) => f.raw).map((f) => (
+                  {fields.filter((f) => f.raw || f.out).map((f) => (
                     <div key={f.k} style={{ display: 'grid', gridTemplateColumns: 'minmax(0,1fr) auto', gap: 12, alignItems: 'center', minHeight: 50, borderTop: `1px solid ${C.rule}` }}>
                       <span style={{ fontSize: 15 }}>{f.name}</span>
                       <span style={{ fontSize: 16, fontWeight: 600, fontVariantNumeric: 'tabular-nums', color: f.held ? C.teal : f.color }}>
-                        {f.held ? `${f.raw} · held for Dr Sen` : `${f.n} mmol/L`}
+                        {f.out ? (f.out === 'lo' ? 'Lo · not saved as a number' : 'Hi · not saved as a number') : f.held ? `${f.raw} · held for Dr Sen` : `${f.n} mmol/L`}
                       </span>
                     </div>
                   ))}
@@ -504,7 +529,7 @@ export function GuidedTestV2() {
                     { title: 'Added this reading to your record', sub: `${dateLabel} · ${fast === 'less' ? 'not fasted' : 'fasted'} · typed from your meter` },
                     ...(held.length ? [{ title: `Held back ${held.map((h) => h.name).join(' and ')}`, sub: 'Waiting for Dr Sen to check this reading. It stays out of your charts and score until then.' }] : []),
                     { title: 'Shared with Dr Sen', sub: 'It’s on Dr Sen’s panel now, beside your earlier readings.' },
-                    ...(!fields[3].raw ? [{ title: 'No Age Score for this reading', sub: 'There’s no fasting glucose on it. Your lipid values are saved and shown in Trends.' }] : []),
+                    ...(!byK('glu').raw ? [{ title: 'No Age Score for this reading', sub: 'There’s no fasting glucose on it. Your lipid values are saved and shown in Trends.' }] : []),
                   ].map((r) => (
                     <div key={r.title} style={{ display: 'flex', gap: 12, alignItems: 'flex-start', padding: '14px 0', borderTop: `1px solid ${C.rule}` }}>
                       <span style={{ flex: 'none', width: 8, height: 8, marginTop: 7, transform: 'rotate(45deg)', background: C.teal }} />
