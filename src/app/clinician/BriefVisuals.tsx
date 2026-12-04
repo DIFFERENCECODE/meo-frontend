@@ -40,6 +40,8 @@ export interface PractitionerRecord {
   meterbolic: Series[]; other_labs: Series[];
   kraft: { points: KraftPt[]; date: string | null };
   scores: { date: string; value: number }[];
+  /** Markers the meter showed as Lo/Hi instead of a number, newest first. */
+  beyond_range?: { date: string; marker: string; flag: 'lo' | 'hi' }[];
 }
 interface DayN { date: string; dinner: string | null }
 interface DayA { date: string; steps: number | null; sleep_hours: number | null }

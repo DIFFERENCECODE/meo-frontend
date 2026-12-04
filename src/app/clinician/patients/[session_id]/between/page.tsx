@@ -448,7 +448,8 @@ export default function BetweenPage() {
     const b = between.data;
     for (const r of b?.readings ?? []) {
       if (!r.date) continue;
-      out.push({ d: r.date.slice(0, 10), who: 'pt', t: KIND[r.kind || ''] || 'Entry', tag: 'reading', s: `${r.marker_count} marker${r.marker_count === 1 ? '' : 's'}${r.captured_by ? ` · ${r.captured_by === 'typed' ? 'typed from the meter' : r.captured_by}` : ''}${r.bas != null ? ` · score ${num(r.bas)}` : ''}` });
+      const lohi = Object.entries(r.beyond_range ?? {}).map(([k, f]) => `${k === 'Triglyceride' ? 'triglycerides' : k === 'Cholesterol' ? 'total cholesterol' : k} ${f === 'lo' ? 'Lo' : 'Hi'} on the meter, no number`);
+      out.push({ d: r.date.slice(0, 10), who: 'pt', t: KIND[r.kind || ''] || 'Entry', tag: 'reading', s: `${r.marker_count} marker${r.marker_count === 1 ? '' : 's'}${r.captured_by ? ` · ${r.captured_by === 'typed' ? 'typed from the meter' : r.captured_by}` : ''}${r.bas != null ? ` · score ${num(r.bas)}` : ''}${lohi.length ? ` · ${lohi.join(', ')}` : ''}` });
     }
     // Meals, one row per week rather than one per evening.
     const meals = new Map<string, { n: number; ok: number; line: string }>();

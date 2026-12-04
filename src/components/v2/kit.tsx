@@ -22,6 +22,7 @@ export const MARKERS = [
   { key: 'Triglyceride', name: 'Triglycerides', short: 'TRIGLYC.', band: [0, 1.0] as [number, number], target: 'under 1.0', axis: [0, 3], plaus: [0.2, 10] },
   { key: 'HDL', name: 'HDL cholesterol', short: 'HDL', band: [1.6, 3.5] as [number, number], target: 'over 1.6', axis: [0, 3], plaus: [0.4, 3.5] },
   { key: 'LDL', name: 'LDL cholesterol', short: 'LDL', band: [1.5, 3.0] as [number, number], target: '1.5 to 3.0', axis: [0, 5], plaus: [0.3, 10] },
+  { key: 'Cholesterol', name: 'Total cholesterol', short: 'TC', band: [3.5, 5.0] as [number, number], target: '3.5 to 5.0', axis: [0, 8], plaus: [1.5, 15] },
   { key: 'Glucose', name: 'Fasting glucose', short: 'GLUCOSE', band: [3.9, 5.0] as [number, number], target: '3.9 to 5.0', axis: [3, 8], plaus: [2.5, 25] },
 ];
 export type Marker = (typeof MARKERS)[number];
@@ -29,7 +30,7 @@ export type Marker = (typeof MARKERS)[number];
 export interface Reading {
   series: string; date: string | null; fasted: boolean; values: Record<string, number>;
   bas: number | null; has_score: boolean; is_panel: boolean; kind?: string;
-  captured_by?: string | null; held_back?: Record<string, string>; no_score_reason?: string | null;
+  captured_by?: string | null; held_back?: Record<string, string>; beyond_range?: Record<string, 'lo' | 'hi'>; no_score_reason?: string | null;
 }
 export interface RecordData { readings: Reading[]; panel_count: number; latest: Reading | null }
 export interface NutritionDay { date: string; dinner: string | null; meals: number }

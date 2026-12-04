@@ -143,6 +143,16 @@ export default function ReviewPage() {
             {latestPt && <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}><span style={{ width: 12, height: 12, borderRadius: '50%', background: T.orange }} />Latest · {CAPTURE[latestPt.captured_by || ''] || 'meter'}, {fmtDay(latestPt.date)}</span>}
             <span style={{ color: T.text, fontWeight: 600 }}>Tap a marker to see its trend</span>
           </div>
+          {(() => {
+            const last = (record.data?.beyond_range ?? []).filter((b) => b.date === record.data?.beyond_range?.[0]?.date);
+            if (!last.length) return null;
+            const NAME: Record<string, string> = { Triglyceride: 'Triglycerides', Cholesterol: 'Total cholesterol' };
+            return (
+              <div style={{ marginTop: 12, padding: '12px 16px', borderRadius: 12, border: `1px solid ${T.line}`, background: T.holdSoft, fontSize: 14, color: T.text }}>
+                <b>{fmtDay(last[0].date)}:</b> the meter showed {last.map((b) => `${NAME[b.marker] || b.marker} ${b.flag === 'lo' ? 'Lo' : 'Hi'}`).join(', ')}, {last.some((b) => b.flag === 'lo') ? 'below' : 'above'} what it can measure. There’s no number, so {last.length === 1 ? 'it isn’t' : 'they aren’t'} judged here. Your call whether to ask for a retest.
+              </div>
+            );
+          })()}
           <div data-tour="review-table" style={{ background: T.card, border: `1px solid ${T.lineHi}`, borderRadius: 18, marginTop: 12, overflowX: 'auto' }}>
             <div style={{ minWidth: 1040 }}>
               <div style={{ display: 'grid', gridTemplateColumns: '170px 110px minmax(200px,1fr) 240px 270px', gap: 20, padding: '14px 22px', borderBottom: `1px solid ${T.lineHi}`, ...eyebrow }}>

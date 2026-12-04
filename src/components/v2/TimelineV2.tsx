@@ -31,10 +31,13 @@ export function TimelineV2() {
     const out: Ev[] = [];
     for (const r of rec.data?.readings ?? []) {
       if (!r.date) continue;
-      const n = Object.keys(r.values).filter((k) => ['Triglyceride', 'HDL', 'LDL', 'Glucose', 'Cholesterol'].includes(k)).length;
+      const n = Object.keys(r.values).filter((k) => ['Triglyceride', 'HDL', 'LDL', 'Glucose', 'Cholesterol'].includes(k)).length + Object.keys(r.beyond_range ?? {}).length;
       if (r.kind === 'insulin' || r.captured_by === 'lab') out.push({ date: r.date, type: 'clinic', who: 'you', whoName: 'Clinic', title: r.kind === 'insulin' ? 'KRAFT insulin test' : 'Lab results', sub: 'from a lab or clinic' });
       else if (r.kind === 'body') out.push({ date: r.date, type: 'typed', who: 'you', whoName: 'You', title: 'Body measurements', sub: [r.values.Weight != null && `weight ${r.values.Weight} kg`, r.values.Waist != null && `waist ${r.values.Waist} cm`].filter(Boolean).join(' · ') || 'typed by you' });
-      else if (r.is_panel) out.push({ date: r.date, type: 'reading', who: 'you', whoName: 'You', title: 'Lipid reading', sub: `${n} marker${n === 1 ? '' : 's'} · ${r.fasted ? 'fasted' : 'not fasted'}${r.captured_by === 'typed' ? ' · typed from your meter' : ''}`, link: ['See it in Trends →', '/trends'] });
+      else if (r.is_panel) {
+        const lohi = Object.entries(r.beyond_range ?? {}).map(([k, f]) => `${k === 'Triglyceride' ? 'triglycerides' : k === 'Cholesterol' ? 'total cholesterol' : k} ${f === 'lo' ? 'Lo' : 'Hi'} on the meter`);
+        out.push({ date: r.date, type: 'reading', who: 'you', whoName: 'You', title: 'Lipid reading', sub: `${n} marker${n === 1 ? '' : 's'} · ${r.fasted ? 'fasted' : 'not fasted'}${r.captured_by === 'typed' ? ' · typed from your meter' : ''}${lohi.length ? ` · ${lohi.join(', ')}` : ''}`, link: ['See it in Trends →', '/trends'] });
+      }
       for (const k of Object.keys(r.held_back ?? {})) out.push({ date: r.date, type: 'meo', who: 'meo', whoName: 'MeO', title: `Held back your ${k === 'Triglyceride' ? 'triglycerides' : k} for ${dr} to check`, sub: 'Outside what a home meter usually reads, so it stays off your charts and score.' });
     }
     for (const n of notes.data ?? []) {

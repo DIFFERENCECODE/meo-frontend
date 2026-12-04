@@ -211,8 +211,8 @@ export function GuidedTestV2() {
     let note = '', color = C.mut, held = false, border = C.ctl;
     if (out) {
       note = out === 'lo'
-        ? 'Your meter shows Lo: below the lowest value it can measure. No number is saved for it, so it’s left off this reading.'
-        : 'Your meter shows Hi: above the highest value it can measure. No number is saved for it, so it’s left off this reading.';
+        ? 'Your meter shows Lo: below the lowest value it can measure. Your record keeps it as Lo, never as a number.'
+        : 'Your meter shows Hi: above the highest value it can measure. Your record keeps it as Hi, never as a number.';
       color = C.body;
     } else if (raw) {
       if (Number.isNaN(n)) { note = 'Numbers only, like 1.4'; color = C.orange; border = C.orange; }
@@ -266,7 +266,7 @@ export function GuidedTestV2() {
       const res = await fetch('/api/personalize/submit', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ items, capture_method: 'typed' }),
+        body: JSON.stringify({ items, capture_method: 'typed', beyond_range: Object.fromEntries(fields.filter((f) => f.out).map((f) => [f.bang, f.out])) }),
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok || json.error) throw new Error(json.error || json.detail || `The record refused it (${res.status}).`);
@@ -472,7 +472,7 @@ export function GuidedTestV2() {
                     <div key={f.k} style={{ display: 'grid', gridTemplateColumns: 'minmax(0,1fr) auto', gap: 12, alignItems: 'center', minHeight: 50, borderTop: `1px solid ${C.rule}` }}>
                       <span style={{ fontSize: 15 }}>{f.name}</span>
                       <span style={{ fontSize: 16, fontWeight: 600, fontVariantNumeric: 'tabular-nums', color: f.held ? C.teal : f.color }}>
-                        {f.out ? (f.out === 'lo' ? 'Lo · not saved as a number' : 'Hi · not saved as a number') : f.held ? `${f.raw} · held for Dr Sen` : `${f.n} mmol/L`}
+                        {f.out ? (f.out === 'lo' ? 'Lo · below what the meter can read' : 'Hi · above what the meter can read') : f.held ? `${f.raw} · held for Dr Sen` : `${f.n} mmol/L`}
                       </span>
                     </div>
                   ))}

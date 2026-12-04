@@ -179,11 +179,15 @@ export function RecordV2() {
           {MARKERS.map((m) => {
             const v = latest.values[m.key];
             const held = latest.held_back?.[m.key];
+            const lohi = latest.beyond_range?.[m.key];
             const hist = history(rec.data, m.key).filter((h) => !h.held && h.date !== latest.date);
             const prev = hist[hist.length - 1];
             let status = 'Nothing recorded on this reading';
             let color = C.faint;
-            if (v != null && !held) {
+            if (lohi && v == null) {
+              status = `Your meter showed ${lohi === 'lo' ? 'Lo: below' : 'Hi: above'} what it can measure, so there’s no number for this one`;
+              color = C.body;
+            } else if (v != null && !held) {
               const ok = inBand(m, v);
               color = ok ? C.lime : C.orange;
               status = `${ok ? 'In' : v > m.band[1] ? 'Above' : 'Below'} your optimal range${prev ? ` · ${v >= prev.v ? 'up' : 'down'} ${fmt(Math.abs(v - prev.v))} since ${day(prev.date)}` : ''}`;
@@ -195,7 +199,7 @@ export function RecordV2() {
                     <span style={{ fontSize: 16, fontWeight: 600 }}>{m.name}</span>
                     <span style={{ fontSize: 12, color: C.faint }}>optimal {m.target} mmol/L</span>
                   </div>
-                  <span style={{ fontSize: 24, fontWeight: 600, color: held ? C.mut : color, textAlign: 'right' }}>{held || v == null ? '—' : fmt(v)}</span>
+                  <span style={{ fontSize: 24, fontWeight: 600, color: held ? C.mut : color, textAlign: 'right' }}>{lohi && v == null ? (lohi === 'lo' ? 'Lo' : 'Hi') : held || v == null ? '—' : fmt(v)}</span>
                   <div className="v2-bar"><RangeBar m={m} value={held || v == null ? null : v} earlier={hist.slice(-4).map((h) => h.v)} /></div>
                   {held ? (
                     <div className="v2-status" style={{ display: 'flex', gap: 9, alignItems: 'flex-start' }}>

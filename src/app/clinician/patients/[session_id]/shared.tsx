@@ -34,6 +34,8 @@ export interface Reading {
   has_score: boolean;
   captured_by: string | null;
   marker_count: number;
+  /** Markers the meter showed as Lo/Hi instead of a number. */
+  beyond_range?: Record<string, 'lo' | 'hi'>;
 }
 export interface Commitment {
   commitment?: string;
