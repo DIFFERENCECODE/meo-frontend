@@ -43,6 +43,19 @@ export function ProductTour({ run, onFinish, steps = MEO_TOUR_STEPS, scroll = tr
         showProgress: true,
         buttons: ['back', 'close', 'primary', 'skip'],
       }}
+      // Keep the tooltip (and its Next / Skip buttons) on screen. Without this,
+      // a target taller than the window (the Review table, the plan grid, the
+      // receipts panel) leaves no room above or below it, flip has nowhere to
+      // go, and the tooltip is placed off screen. 'fixed' measures against the
+      // window rather than the page, which matters in the portal where an inner
+      // pane scrolls and the page itself never does; shifting on both axes then
+      // pulls the tooltip back inside the window, over the target if it must.
+      floatingOptions={{
+        strategy: 'fixed',
+        shiftOptions: { crossAxis: true, padding: 12 },
+        flipOptions: { padding: 12, fallbackAxisSideDirection: 'start' },
+        autoUpdate: { ancestorScroll: true, elementResize: true },
+      }}
       styles={{
         tooltip: {
           borderRadius: 12,

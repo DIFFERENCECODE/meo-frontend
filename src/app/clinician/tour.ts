@@ -72,11 +72,11 @@ export const TOURS: TourScreen[] = [
     ],
   },
   {
-    id: 'talk', label: 'Talk to MeO', path: '/clinician/talk', blurb: 'Say or type an instruction, and read the receipt.',
+    id: 'talk', label: 'Talk to MeO', path: '/clinician/talk', blurb: 'A spoken conversation with MeO, and the record it leaves.',
     steps: [
-      pane('talk-mic', 'Say it', 'Tap the mic or press Space. MeO writes down what it heard before it does anything.'),
-      pane('talk-say', 'What you can say', 'Questions run at once. Anything that reaches a patient waits for your tap. Treatment and diagnosis are declined, with the reason.', 'left'),
-      pane('talk-receipts', 'Receipts', 'What MeO heard, what it took it as, and what it did. Pending items carry your buttons.', 'top'),
+      pane('talk-mic', 'Talk, and MeO answers', 'Tap once (or press Space). MeO answers out loud, then listens again. Tap to interrupt; say “that’s all” to end.', 'top'),
+      pane('talk-say', 'What you can say', 'Examples, by kind. Questions run at once. Treatment and diagnosis are declined, with the reason.', 'left'),
+      pane('talk-receipts', 'The conversation is the record', 'What you said and what MeO did. A spoken “yes” only adds drafts that reach no one; anything that reaches a patient waits for your tap.', 'left'),
       pane('talk-bar', 'Or type it', 'Same commands, typed.', 'top'),
     ],
   },

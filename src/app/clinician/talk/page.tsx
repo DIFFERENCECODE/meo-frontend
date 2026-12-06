@@ -5,6 +5,17 @@
  * leaving a receipt: what MeO heard, what it took that to mean, what it did,
  * and what is waiting for the practitioner.
  *
+ * Desk mode (voice agent v1) is a turn-based conversation loop:
+ *
+ *   idle ──tap──► listening ──pause──► thinking ──► speaking ──► listening …
+ *     ▲               │ silence / "that's all" / tap                │ tap = interrupt
+ *     └───────────────┴─────────────────────────────────────────────┘
+ *
+ * Speech to text is AWS Transcribe (London), the reply is written in code by
+ * the backend (`say`, the receipt's own words) and spoken by Polly (London).
+ * A spoken "yes" only carries out drafts that reach no one (`voice_choice`);
+ * anything that reaches a patient still needs a tap.
+ *
  * The backend (app/services/practitioner_commands.py) maps words onto a fixed
  * set of commands and never writes clinical content. Reads run at once;
  * anything that reaches a patient or their record waits for a tap here.
@@ -13,7 +24,7 @@
  * adds the slot to Bookings (no invite is sent).
  */
 
-import React, { Suspense, useCallback, useEffect, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { apiFetch } from '@/app/lib/auth';
@@ -24,12 +35,15 @@ import { saveClinicianBooking } from '../store';
 import { addProposed } from '../proposed';
 import { Diamond, Dot, PageHeader, Screen, T, firstName } from '../ui';
 
+const END_WORDS = /^\W*(that'?s (all|it)|stop|end|goodbye|bye|thanks,? that'?s (all|it)|thank you,? that'?s (all|it)|we'?re done)\W*$/i;
+
 interface Wait { text: string; actions: string[] }
 interface Receipt {
   id: number; heard: string; via: string; intent: string; kind: 'read' | 'write' | 'decide' | 'refuse' | string;
   status: 'done' | 'pending' | 'resolved'; resolution?: string | null; created_at: string;
   did?: string[]; answer?: string[]; note?: string; wait?: Wait[]; patient_id?: string | null; patient_name?: string;
   action?: { type: string; patient_id?: string; patient_name?: string; body?: string; target?: string | null; source?: string; when?: string };
+  say?: string; voice_choice?: string | null;
 }
 
 /** Example commands, naming the patient in context (or the first on the panel). */
@@ -82,6 +96,8 @@ function whenToDate(when = ''): Date {
   return d;
 }
 
+type Phase = 'idle' | 'listening' | 'thinking' | 'speaking';
+
 function TalkInner() {
   const params = useSearchParams();
   const router = useRouter();
@@ -92,74 +108,154 @@ function TalkInner() {
 
   const [receipts, setReceipts] = useState<Receipt[]>([]);
   const [fresh, setFresh] = useState<number | null>(null);
-  const [phase, setPhase] = useState<'idle' | 'listening' | 'thinking'>('idle');
+  const [busy, setBusy] = useState(false);
+  const [speaking, setSpeaking] = useState(false);
+  const [conversing, setConversing] = useState(false);
   const [live, setLive] = useState('');
   const [typed, setTyped] = useState('');
   const [micError, setMicError] = useState('');
+  const [showSay, setShowSay] = useState(false);
+  const [panel, setPanel] = useState(true);
+  // Narrow screens start with the receipts tucked away, so the mic has the room.
+  useEffect(() => { if (window.innerWidth < 1100) setPanel(false); }, []);
+
+  // Refs the voice loop reads from inside callbacks.
+  const convo = useRef(false);
+  const confirming = useRef<number | null>(null);
+  const heard = useRef(false);
+  const audio = useRef<HTMLAudioElement | null>(null);
+  const audioUrl = useRef<string | null>(null);
 
   useEffect(() => {
     apiFetch('/api/practitioner/receipts').then((r) => (r.ok ? r.json() : [])).then((d) => Array.isArray(d) && setReceipts(d)).catch(() => {});
   }, []);
 
-  const run = useCallback(async (text: string, via: 'HEARD' | 'TYPED') => {
-    const t = text.trim();
-    if (!t) return;
-    setPhase('thinking');
-    setLive(t);
-    try {
-      const r = await apiFetch('/api/practitioner/command', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: t, via, patient_id: ctxId }),
-      });
-      const d = await r.json();
-      if (r.ok && d?.id) { setReceipts((rs) => [d, ...rs]); setFresh(d.id); }
-      else setMicError(d?.detail || 'MeO couldn’t take that just now. Nothing was done.');
-    } catch {
-      setMicError('MeO couldn’t be reached. Nothing was done.');
-    } finally {
-      setPhase('idle');
-      setLive('');
-    }
-  }, [ctxId]);
 
-  const onResult = useCallback((t: string) => { run(t, 'HEARD'); }, [run]);
+  const setConvo = (on: boolean) => { convo.current = on; setConversing(on); if (!on) confirming.current = null; };
+
+  const onResultRef = useRef<(t: string) => void>(() => {});
   const onError = useCallback((m: string) => {
+    setConvo(false);
     setMicError(m === 'voice.permission_denied' ? 'The browser blocked the microphone. Allow it for this site, or type below.'
       : m === 'voice.no_mic' ? 'No microphone found. You can type below.'
       : m === 'voice.transcribe_failed' ? 'MeO couldn’t transcribe that. Try again, or type below.' : 'The microphone stopped. You can type below.');
   }, []);
-  const voice = useVoiceInput({ onResult, onError, lang: 'en-GB' });
-  const shownPhase = voice.listening ? 'listening' : voice.transcribing ? 'thinking' : phase;
+  const voice = useVoiceInput({ onResult: (t) => onResultRef.current(t), onError, lang: 'en-GB' });
 
+  const listen = useCallback(() => { heard.current = false; voice.start(); }, [voice]);
+
+  const stopAudio = useCallback(() => {
+    try { audio.current?.pause(); } catch {}
+    try { window.speechSynthesis?.cancel(); } catch {}
+    setSpeaking(false);
+  }, []);
+
+  /** Say MeO's reply, then listen again if the conversation is still on. */
+  const say = useCallback(async (text: string) => {
+    const next = () => { setSpeaking(false); if (convo.current) listen(); };
+    if (!text) return next();
+    setSpeaking(true);
+    try {
+      const r = await apiFetch('/api/practitioner/speak', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }) });
+      if (!r.ok) throw new Error(String(r.status));
+      const blob = await r.blob();
+      if (audioUrl.current) URL.revokeObjectURL(audioUrl.current);
+      audioUrl.current = URL.createObjectURL(blob);
+      const a = audio.current ?? (audio.current = new Audio());
+      a.src = audioUrl.current;
+      a.onended = next;
+      a.onerror = next;
+      await a.play();
+    } catch {
+      // Polly unreachable: the browser's own voice, so the loop never stalls.
+      try {
+        const u = new SpeechSynthesisUtterance(text);
+        u.lang = 'en-GB';
+        u.onend = next;
+        u.onerror = next;
+        window.speechSynthesis.speak(u);
+      } catch { next(); }
+    }
+  }, [listen]);
+
+  const run = useCallback(async (text: string, via: 'VOICE' | 'TYPED') => {
+    const t = text.trim();
+    if (!t) return;
+    setBusy(true);
+    setLive(t);
+    let reply = '';
+    try {
+      const r = await apiFetch('/api/practitioner/command', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: t, via, patient_id: ctxId, confirming: via === 'VOICE' ? confirming.current : null }),
+      });
+      const d: Receipt & { detail?: string } = await r.json();
+      if (r.ok && d?.id) {
+        setReceipts((rs) => (rs.some((x) => x.id === d.id) ? rs.map((x) => (x.id === d.id ? d : x)) : [d, ...rs]));
+        setFresh(d.id);
+        confirming.current = d.voice_choice ? d.id : null;
+        reply = d.say || '';
+        if (d.resolution) await afterResolve(d, d.resolution);
+        if (d.action?.type === 'open' && d.action.patient_id && /^Open patient/.test(d.intent)) router.push(`/clinician/patients/${d.action.patient_id}`);
+      } else {
+        reply = 'I couldn’t take that just now. Nothing was done.';
+        setMicError(d?.detail || reply);
+      }
+    } catch {
+      reply = 'I can’t reach MeO just now. Nothing was done.';
+      setMicError(reply);
+    } finally {
+      setBusy(false);
+      setLive('');
+    }
+    if (via === 'VOICE') say(reply);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ctxId, say]);
+
+  onResultRef.current = (t: string) => {
+    heard.current = true;
+    if (END_WORDS.test(t)) { setConvo(false); say('OK.'); return; }
+    run(t, 'VOICE');
+  };
+
+  // Nothing said before the mic closed: the conversation ends quietly.
+  useEffect(() => {
+    if (!voice.listening && !voice.transcribing && convo.current && !heard.current && !busy && !speaking) setConvo(false);
+  }, [voice.listening, voice.transcribing, busy, speaking]);
+
+  const phase: Phase = voice.listening ? 'listening' : speaking ? 'speaking' : (busy || voice.transcribing) ? 'thinking' : 'idle';
+
+  /** The one button: start, interrupt MeO, or end the conversation. */
   const mic = useCallback(() => {
     setMicError('');
-    if (phase === 'thinking' || voice.transcribing) return;
-    voice.toggle();
-  }, [phase, voice]);
+    if (phase === 'speaking') { stopAudio(); listen(); return; }
+    if (phase === 'listening') { setConvo(false); voice.stop(); return; }
+    if (phase === 'thinking') return;
+    setConvo(true);
+    listen();
+  }, [phase, stopAudio, listen, voice]);
 
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
       const tag = ((e.target as HTMLElement)?.tagName || '').toLowerCase();
       if (tag === 'input' || tag === 'textarea' || tag === 'button' || tag === 'a') return;
       if (e.code === 'Space') { e.preventDefault(); mic(); }
+      if (e.code === 'Escape') { setConvo(false); stopAudio(); voice.stop(); }
     };
     window.addEventListener('keydown', k);
     return () => window.removeEventListener('keydown', k);
-  }, [mic]);
+  }, [mic, stopAudio, voice]);
 
-  const resolve = async (r: Receipt, choice: string) => {
-    const res = await apiFetch(`/api/practitioner/receipts/${r.id}/resolve`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ choice }),
-    });
-    if (!res.ok) return;
-    const d: Receipt = await res.json();
-    setReceipts((rs) => rs.map((x) => (x.id === d.id ? d : x)));
+  useEffect(() => () => { convo.current = false; stopAudio(); if (audioUrl.current) URL.revokeObjectURL(audioUrl.current); }, [stopAudio]);
+
+  /** Portal-side half of a resolution: the draft and Bookings live here. */
+  const afterResolve = async (r: Receipt, choice: string) => {
     const a = r.action;
-    if (!a || d.resolution !== choice) return;
+    if (!a) return;
     if (choice === 'Apply rule') reloadSettings();
     if (choice === 'Open draft' && a.patient_id) {
       addProposed(a.patient_id, { body: a.body || '', target: a.target ?? null, source: a.source || 'none' });
-      router.push(`/clinician/patients/${a.patient_id}/after`);
+      if (!convo.current) router.push(`/clinician/patients/${a.patient_id}/after`);
     }
     if (choice === 'Add to Bookings') {
       const when = whenToDate(a.when);
@@ -171,136 +267,173 @@ function TalkInner() {
     }
   };
 
+  const resolve = async (r: Receipt, choice: string) => {
+    const res = await apiFetch(`/api/practitioner/receipts/${r.id}/resolve`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ choice }),
+    });
+    if (!res.ok) return;
+    const d: Receipt = await res.json();
+    if (confirming.current === d.id) confirming.current = null;
+    setReceipts((rs) => rs.map((x) => (x.id === d.id ? d : x)));
+    if (d.resolution === choice) await afterResolve({ ...d, action: r.action }, choice);
+  };
+
   const pendingCount = receipts.filter((r) => r.status === 'pending').length;
-  const phaseLabel = shownPhase === 'listening' ? 'LISTENING' : voice.transcribing ? 'TRANSCRIBING' : shownPhase === 'thinking' ? 'WORKING ON IT' : voice.isSupported ? 'TAP THE MIC, OR PRESS SPACE' : 'TYPE BELOW';
-  const liveText = live || (shownPhase === 'listening' ? 'Listening… pause when you’re done.' : voice.transcribing ? '…' : voice.isSupported ? '“Who hasn’t logged anything in a month?”' : 'This browser can’t record audio. Type your instruction below.');
+  const who = firstName(ctx?.name ?? rows[0]?.name);
+
+  const glow = phase === 'speaking' ? 'var(--pp-agent)' : T.lime;
+  const reach = phase === 'listening' ? 1 + voice.level * 0.55 : phase === 'speaking' ? 1.12 : phase === 'thinking' ? 1.04 : 1;
+
+  const receiptList = (
+    <aside data-tour="talk-receipts" aria-label="Receipts" aria-live="polite"
+      style={{ borderLeft: `1px solid ${T.line}`, paddingLeft: 22, position: 'sticky', top: 0, maxHeight: 'calc(100dvh - 190px)', overflowY: 'auto', overscrollBehavior: 'contain' }}>
+      <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, padding: '4px 0 10px' }}>
+        <h2 style={{ margin: 0, fontSize: 16, fontWeight: 800 }}>Receipts</h2>
+        {pendingCount > 0 && <span style={{ fontSize: 12, color: T.lime, fontWeight: 700 }}>{pendingCount} waiting for you</span>}
+      </div>
+      {receipts.length === 0 && <div style={{ color: T.muted, fontSize: 14, lineHeight: 1.5 }}>Every command leaves a receipt here: what MeO heard, what it did, and what is waiting for you.</div>}
+      {receipts.map((r) => {
+        const k = kindOf(r);
+        return (
+          <article key={r.id} className={r.id === fresh ? 'mc-enter' : undefined} style={{ padding: '14px 0', borderTop: `1px solid ${T.line}` }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <span style={{ fontSize: 11, color: T.dim }}>{hhmm(r.created_at)}</span>
+              <span style={{ flex: 1 }} />
+              <span style={{ fontSize: 10, fontWeight: 800, letterSpacing: '0.06em', borderRadius: 6, padding: '2px 8px', color: k.color, background: k.bg }}>{k.label}</span>
+            </div>
+            <div style={{ fontSize: 14, fontStyle: 'italic', fontWeight: 500, marginTop: 6 }}>“{r.heard}”</div>
+            <div style={{ fontSize: 12, color: T.dim, marginTop: 3 }}>{r.intent}</div>
+            {!!r.did?.length && r.did.map((d, i) => (
+              <div key={i} style={{ display: 'grid', gridTemplateColumns: '12px minmax(0,1fr)', gap: 6, fontSize: 13, color: T.agent, marginTop: 6 }}>
+                <span style={{ paddingTop: 5 }}><Diamond size={6} /></span>{d}
+              </div>
+            ))}
+            {!!r.answer?.length && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 2, marginTop: 6, paddingLeft: 10, borderLeft: `2px solid ${T.lineHi}` }}>
+                {r.answer.map((x, i) => <div key={i} style={{ fontSize: 13, color: T.muted }}>{x}</div>)}
+              </div>
+            )}
+            {r.action?.type === 'open' && r.action.patient_id && (
+              <Link href={`/clinician/patients/${r.action.patient_id}`} style={{ display: 'inline-block', marginTop: 6, color: T.lime, fontWeight: 700, fontSize: 13, textDecoration: 'none' }}>Open {r.patient_name} →</Link>
+            )}
+            {r.note && <div style={{ marginTop: 6, fontSize: 13, color: T.orange }}>{r.note}</div>}
+            {(r.wait ?? []).map((w, i) => (
+              <div key={i} style={{ marginTop: 8 }}>
+                <div style={{ display: 'grid', gridTemplateColumns: '12px minmax(0,1fr)', gap: 6, fontSize: 13 }}><span style={{ paddingTop: 4 }}><Dot /></span><span>{w.text}</span></div>
+                {r.status === 'pending' ? (
+                  <div style={{ display: 'flex', gap: 6, margin: '8px 0 0 18px', flexWrap: 'wrap', alignItems: 'center' }}>
+                    {w.actions.map((x, j) => (
+                      <button key={x} className="mc-press" onClick={() => resolve(r, x)}
+                        style={{ borderRadius: 999, padding: '6px 12px', fontSize: 12, fontWeight: 800, cursor: 'pointer', fontFamily: 'inherit', background: j === 0 ? T.lime : 'transparent', color: j === 0 ? T.ink : T.text, border: `1px solid ${j === 0 ? T.lime : T.lineHi}` }}>
+                        {x}
+                      </button>
+                    ))}
+                    {r.voice_choice && <span style={{ fontSize: 11, color: T.dim }}>or say “yes”</span>}
+                  </div>
+                ) : r.resolution ? (
+                  <div style={{ margin: '4px 0 0 18px', fontSize: 12, color: T.muted }}><b style={{ color: T.text }}>You:</b> {r.resolution}</div>
+                ) : null}
+              </div>
+            ))}
+          </article>
+        );
+      })}
+    </aside>
+  );
 
   return (
     <Screen header={<PageHeader title="Talk to MeO" sub={
-      <>In context: {ctx ? <b style={{ color: T.text }}>{ctx.name}</b> : 'your panel'}{ctx ? ' and your panel' : ''}. Reads run at once. Anything that reaches a patient or their record waits for you.</>
-    } />}>
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 420px), 1fr))', gap: 24, alignItems: 'stretch' }}>
-        <section style={{ background: T.card, border: `1px solid ${T.lineHi}`, borderRadius: 22, padding: '30px 30px 26px', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', textAlign: 'center' }}>
-          <div style={{ fontSize: 12, fontWeight: 800, letterSpacing: '0.14em', color: T.dim }}>{phaseLabel}</div>
-          <div aria-live="polite" style={{ fontSize: 28, lineHeight: 1.3, fontWeight: 600, letterSpacing: '-0.01em', minHeight: 110, display: 'flex', alignItems: 'center', justifyContent: 'center', maxWidth: 620, marginTop: 10, color: live ? T.text : T.dim, textWrap: 'balance' }}>
-            {liveText}
-          </div>
-          <div aria-hidden style={{ display: 'flex', alignItems: 'center', gap: 4, height: 44, margin: '6px 0 18px' }}>
-            {Array.from({ length: 28 }).map((_, i) => {
-              const shape = 0.25 + 0.75 * Math.sin((i / 27) * Math.PI);
-              const wobble = 0.75 + 0.25 * Math.sin(i * 1.7 + voice.level * 9);
-              return <span key={i} style={{ width: 4, height: 44, borderRadius: 2, background: T.lime, transformOrigin: 'center', transition: 'transform 90ms linear', transform: `scaleY(${Math.max(0.08, voice.listening ? shape * wobble * voice.level : 0.08)})` }} />;
-            })}
-          </div>
-          <button onClick={mic} disabled={!voice.isSupported || shownPhase === 'thinking'} aria-label={voice.listening ? 'Stop listening' : 'Talk to MeO'} aria-pressed={voice.listening} className={`mc-press ${voice.listening ? 'mc-pulse' : ''}`} data-tour="talk-mic"
-            style={{ width: 92, height: 92, borderRadius: '50%', border: `1px solid ${T.lime}`, cursor: voice.isSupported ? 'pointer' : 'default', display: 'flex', alignItems: 'center', justifyContent: 'center', background: voice.listening ? T.lime : T.limeSoft, color: voice.listening ? T.ink : T.lime, opacity: voice.isSupported ? 1 : 0.5, animation: voice.listening ? 'mc-pulse 1.6s infinite' : undefined }}>
-            <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-              <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z" /><path d="M19 10v2a7 7 0 0 1-14 0v-2" /><path d="M12 19v3" />
-            </svg>
-          </button>
-          <div style={{ fontSize: 13, color: micError ? T.orange : T.dim, marginTop: 12 }}>
-            {micError || (voice.listening ? 'Tap again to stop early' : 'MeO listens until you pause, then transcribes')}
-          </div>
-        </section>
-
-        <section data-tour="talk-say" style={{ background: T.card, border: `1px solid ${T.line}`, borderRadius: 18, padding: '20px 22px' }}>
-          <div style={{ fontSize: 11, fontWeight: 800, letterSpacing: '0.14em', color: T.dim }}>WHAT YOU CAN SAY</div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 16, marginTop: 14 }}>
-            {groups(firstName(ctx?.name ?? rows[0]?.name)).map((g) => (
-              <div key={g.title} style={{ display: 'grid', gridTemplateColumns: '170px minmax(0,1fr)', gap: 14, alignItems: 'start' }}>
-                <div><div style={{ fontWeight: 700, fontSize: 14 }}>{g.title}</div><div style={{ fontSize: 12, color: T.dim }}>{g.sub}</div></div>
-                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                  {g.say.map((c) => (
-                    <button key={c} className="mc-press" disabled={phase !== 'idle'} onClick={() => run(c, 'TYPED')}
-                      style={{ border: `1px solid ${T.lineHi}`, background: 'transparent', color: T.text, borderRadius: 999, padding: '7px 13px', fontSize: 13, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit', textAlign: 'left' }}>
-                      “{c}”
-                    </button>
-                  ))}
-                </div>
-              </div>
-            ))}
-          </div>
-        </section>
+      <>In context: {ctx ? <b style={{ color: T.text }}>{ctx.name}</b> : 'your panel'}{ctx ? ' and your panel' : ''}. Reads run at once. Anything that reaches a patient waits for your tap.</>
+    } right={
+      <div style={{ display: 'flex', gap: 18, alignItems: 'center' }}>
+        <button onClick={() => setShowSay((v) => !v)} className="mc-press" data-tour="talk-say"
+          style={{ background: 'transparent', border: 0, color: T.muted, fontWeight: 700, fontSize: 14, cursor: 'pointer', fontFamily: 'inherit' }}>
+          {showSay ? 'Hide examples' : 'What can I say?'}
+        </button>
+        <button onClick={() => setPanel((v) => !v)} className="mc-press" aria-expanded={panel}
+          style={{ background: 'transparent', border: 0, color: T.lime, fontWeight: 700, fontSize: 14, cursor: 'pointer', fontFamily: 'inherit' }}>
+          {panel ? 'Hide receipts' : `Receipts${pendingCount ? ` · ${pendingCount} waiting` : ''}`}
+        </button>
       </div>
+    } />}>
+      <style>{`
+        @keyframes meo-breathe { 0%,100% { opacity: .55 } 50% { opacity: .9 } }
+        @keyframes meo-speak { 0%,100% { transform: scale(1.06) } 50% { transform: scale(1.18) } }
+        .meo-halo { transition: transform 140ms ease-out, opacity 300ms ease; }
+        .meo-halo[data-phase="idle"] { animation: meo-breathe 4s ease-in-out infinite; }
+        .meo-halo[data-phase="thinking"] { animation: meo-breathe 1.2s ease-in-out infinite; }
+        .meo-halo[data-phase="speaking"] { animation: meo-speak 1.1s ease-in-out infinite; }
+        @media (prefers-reduced-motion: reduce) { .meo-halo { animation: none !important; transition: opacity 200ms ease; } }
+      `}</style>
+      <div style={{ display: 'grid', gridTemplateColumns: panel ? 'minmax(0,1fr) minmax(300px, 380px)' : 'minmax(0,1fr)', gap: 28, alignItems: 'start' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', minHeight: 'calc(100dvh - 190px)' }}>
+          <section style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', textAlign: 'center', padding: '12px 0' }}>
+            <div style={{ fontSize: 12, fontWeight: 800, letterSpacing: '0.14em', color: T.dim }}>
+              {phase === 'listening' ? 'LISTENING' : phase === 'speaking' ? 'MEO IS SPEAKING' : phase === 'thinking' ? (voice.transcribing ? 'TRANSCRIBING' : 'WORKING ON IT') : conversing ? 'CONVERSATION ON' : voice.isSupported ? 'TAP THE MIC, OR PRESS SPACE' : 'TYPE BELOW'}
+            </div>
+            <div style={{ fontSize: 26, lineHeight: 1.3, fontWeight: 600, letterSpacing: '-0.01em', minHeight: 100, display: 'flex', alignItems: 'center', justifyContent: 'center', maxWidth: 620, marginTop: 8, color: live ? T.text : T.dim, textWrap: 'balance' }}>
+              {live || (phase === 'listening' ? 'Listening… pause when you’re done.' : voice.isSupported ? '“Who hasn’t logged anything in a month?”' : 'This browser can’t record audio. Type your instruction below.')}
+            </div>
 
-      <section data-tour="talk-receipts" style={{ display: 'flex', flexDirection: 'column', gap: 12, marginTop: 28 }}>
-        <div style={{ display: 'flex', alignItems: 'baseline', gap: 12 }}>
-          <h2 style={{ margin: 0, fontSize: 18, fontWeight: 800 }}>Receipts</h2>
-          {pendingCount > 0 && <span style={{ fontSize: 13, color: T.lime, fontWeight: 700 }}>{pendingCount} waiting for you</span>}
-        </div>
-        {receipts.length === 0 && (
-          <div style={{ border: `1px dashed ${T.lineHi}`, borderRadius: 18, padding: 28, color: T.muted, fontSize: 14 }}>
-            Every command leaves a receipt here: what MeO heard, what it took that to mean, what it did, and what is waiting for you. Nothing patient-facing happens without one of your taps.
-          </div>
-        )}
-        {receipts.map((r) => {
-          const k = kindOf(r);
-          return (
-            <article key={r.id} className={r.id === fresh ? 'mc-enter' : undefined} style={{ background: T.card, border: `1px solid ${T.line}`, borderRadius: 18, padding: '18px 20px' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                <span style={{ fontSize: 12, color: T.dim }}>{hhmm(r.created_at)}</span>
-                <span style={{ flex: 1 }} />
-                <span style={{ fontSize: 11, fontWeight: 800, letterSpacing: '0.06em', borderRadius: 6, padding: '3px 9px', color: k.color, background: k.bg }}>{k.label}</span>
-              </div>
-              <div style={{ display: 'grid', gridTemplateColumns: '96px minmax(0,1fr)', gap: '6px 14px', marginTop: 10, fontSize: 14 }}>
-                <span style={{ fontSize: 11, fontWeight: 800, letterSpacing: '0.1em', color: T.dim, paddingTop: 3 }}>{r.via === 'HEARD' ? 'HEARD' : 'TYPED'}</span>
-                <span style={{ fontSize: 16, fontStyle: 'italic', fontWeight: 500 }}>“{r.heard}”</span>
-                <span style={{ fontSize: 11, fontWeight: 800, letterSpacing: '0.1em', color: T.dim, paddingTop: 3 }}>TOOK IT AS</span>
-                <span style={{ color: T.muted }}>{r.intent}</span>
-              </div>
-              {!!r.did?.length && (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 12 }}>
-                  {r.did.map((d, i) => (
-                    <div key={i} style={{ display: 'grid', gridTemplateColumns: '14px minmax(0,1fr)', gap: 8, fontSize: 14, color: T.agent }}>
-                      <span style={{ paddingTop: 6 }}><Diamond size={7} /></span>{d}
-                    </div>
-                  ))}
-                </div>
-              )}
-              {!!r.answer?.length && (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 10, padding: '12px 14px', borderRadius: 12, background: T.cardHi }}>
-                  {r.answer.map((a, i) => <div key={i} style={{ fontSize: 14 }}>{a}</div>)}
-                </div>
-              )}
-              {r.action?.type === 'open' && r.action.patient_id && (
-                <Link href={`/clinician/patients/${r.action.patient_id}`} style={{ display: 'inline-block', marginTop: 10, color: T.lime, fontWeight: 700, fontSize: 14, textDecoration: 'none' }}>Open {r.patient_name} →</Link>
-              )}
-              {r.note && <div style={{ marginTop: 10, fontSize: 14, color: T.orange }}>{r.note}</div>}
-              {(r.wait ?? []).map((w, i) => (
-                <div key={i} style={{ marginTop: 12, borderTop: `1px solid ${T.line}`, paddingTop: 12 }}>
-                  <div style={{ display: 'grid', gridTemplateColumns: '14px minmax(0,1fr)', gap: 8, fontSize: 14 }}>
-                    <span style={{ paddingTop: 5 }}><Dot /></span><span>{w.text}</span>
-                  </div>
-                  {r.status === 'pending' ? (
-                    <div style={{ display: 'flex', gap: 6, margin: '10px 0 0 22px', flexWrap: 'wrap' }}>
-                      {w.actions.map((a, j) => (
-                        <button key={a} className="mc-press" onClick={() => resolve(r, a)}
-                          style={{ borderRadius: 999, padding: '7px 14px', fontSize: 12, fontWeight: 800, cursor: 'pointer', fontFamily: 'inherit', background: j === 0 ? T.lime : 'transparent', color: j === 0 ? T.ink : T.text, border: `1px solid ${j === 0 ? T.lime : T.lineHi}` }}>
-                          {a}
+            <div style={{ position: 'relative', width: 340, height: 340, display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '4px 0' }}>
+              <div aria-hidden className="meo-halo" data-phase={phase}
+                style={{ position: 'absolute', inset: 0, borderRadius: '50%', pointerEvents: 'none', transform: phase === 'listening' ? `scale(${reach})` : undefined,
+                  opacity: phase === 'idle' ? undefined : 1,
+                  background: `radial-gradient(circle, color-mix(in srgb, ${glow} 55%, transparent) 0%, color-mix(in srgb, ${glow} 28%, transparent) 22%, color-mix(in srgb, ${glow} 10%, transparent) 42%, transparent 68%)` }} />
+              <div aria-hidden style={{ position: 'absolute', width: 150, height: 150, borderRadius: '50%', pointerEvents: 'none',
+                boxShadow: `0 0 40px 6px color-mix(in srgb, ${glow} 40%, transparent)`, opacity: phase === 'idle' ? 0.4 : 0.9, transition: 'opacity 300ms ease' }} />
+              <button onClick={mic} disabled={!voice.isSupported || phase === 'thinking'} data-tour="talk-mic"
+                aria-label={phase === 'speaking' ? 'Interrupt MeO' : phase === 'listening' ? 'End the conversation' : 'Talk to MeO'} aria-pressed={conversing}
+                className="mc-press"
+                style={{ position: 'relative', width: 104, height: 104, borderRadius: '50%', border: `1px solid ${glow}`, cursor: voice.isSupported ? 'pointer' : 'default', display: 'flex', alignItems: 'center', justifyContent: 'center',
+                  background: phase === 'idle' || phase === 'thinking' ? 'var(--pp-bg)' : glow, color: phase === 'idle' || phase === 'thinking' ? glow : T.ink, opacity: voice.isSupported ? 1 : 0.5, transition: 'background 200ms ease, color 200ms ease' }}>
+                {phase === 'speaking' ? (
+                  <svg width="28" height="28" viewBox="0 0 24 24" fill="currentColor" aria-hidden><rect x="6" y="6" width="12" height="12" rx="2" /></svg>
+                ) : (
+                  <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                    <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z" /><path d="M19 10v2a7 7 0 0 1-14 0v-2" /><path d="M12 19v3" />
+                  </svg>
+                )}
+              </button>
+            </div>
+
+            <div role="status" style={{ fontSize: 14, color: micError ? T.orange : T.muted, minHeight: 20 }}>
+              {micError || (phase === 'speaking' ? 'Tap to interrupt.' : phase === 'listening' ? 'Tap to stop. Say “that’s all” to end.' : conversing ? 'MeO will listen again after it answers.' : 'MeO answers out loud, then listens again.')}
+            </div>
+
+            {showSay && (
+              <div style={{ marginTop: 26, width: '100%', maxWidth: 760, textAlign: 'left', borderTop: `1px solid ${T.line}`, paddingTop: 14 }}>
+                {groups(who).map((g) => (
+                  <div key={g.title} style={{ display: 'grid', gridTemplateColumns: '160px minmax(0,1fr)', gap: 14, padding: '8px 0' }}>
+                    <div><div style={{ fontWeight: 700, fontSize: 14 }}>{g.title}</div><div style={{ fontSize: 12, color: T.dim }}>{g.sub}</div></div>
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                      {g.say.map((c) => (
+                        <button key={c} className="mc-press" disabled={busy} onClick={() => run(c, 'TYPED')}
+                          style={{ border: `1px solid ${T.lineHi}`, background: 'transparent', color: T.text, borderRadius: 999, padding: '6px 12px', fontSize: 13, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit', textAlign: 'left' }}>
+                          “{c}”
                         </button>
                       ))}
                     </div>
-                  ) : r.resolution ? (
-                    <div style={{ margin: '6px 0 0 22px', fontSize: 13, color: T.muted }}><b style={{ color: T.text }}>You:</b> {r.resolution}</div>
-                  ) : null}
-                </div>
-              ))}
-            </article>
-          );
-        })}
-      </section>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
 
-      <form onSubmit={(e) => { e.preventDefault(); const t = typed; setTyped(''); run(t, 'TYPED'); }}
-        style={{ position: 'sticky', bottom: 0, marginTop: 24, display: 'flex', gap: 10, alignItems: 'center', background: 'var(--pp-side)', border: `1px solid ${T.lineHi}`, borderRadius: 999, padding: '8px 8px 8px 22px', boxShadow: 'var(--pp-shadow)' }}>
-        <input data-tour="talk-bar" value={typed} onChange={(e) => setTyped(e.target.value)} aria-label="Type to MeO"
-          placeholder={`Or type to MeO, e.g. Book ${firstName(ctx?.name ?? rows[0]?.name)} a follow-up in two weeks`}
-          style={{ flex: 1, minWidth: 0, background: 'transparent', border: 0, outline: 'none', color: T.text, fontSize: 16, padding: '10px 0', fontFamily: 'inherit' }} />
-        <span className="mc-hide-md" style={{ fontSize: 12, color: T.dim, whiteSpace: 'nowrap' }}>Enter to send</span>
-        <button type="submit" className="mc-press" disabled={!typed.trim() || phase === 'thinking'}
-          style={{ border: 0, borderRadius: 999, padding: '11px 20px', fontSize: 14, fontWeight: 800, cursor: 'pointer', fontFamily: 'inherit', background: typed.trim() ? T.lime : T.cardHi, color: typed.trim() ? T.ink : T.dim }}>
-          Send
-        </button>
-      </form>
+          <form onSubmit={(e) => { e.preventDefault(); const t = typed; setTyped(''); run(t, 'TYPED'); }}
+            style={{ position: 'sticky', bottom: 0, marginTop: 16, display: 'flex', gap: 10, alignItems: 'center', background: 'var(--pp-side)', border: `1px solid ${T.lineHi}`, borderRadius: 999, padding: '8px 8px 8px 22px', boxShadow: 'var(--pp-shadow)' }}>
+            <input data-tour="talk-bar" value={typed} onChange={(e) => setTyped(e.target.value)} aria-label="Type to MeO"
+              placeholder={`Or type to MeO, e.g. Book ${who} a follow-up in two weeks`}
+              style={{ flex: 1, minWidth: 0, background: 'transparent', border: 0, outline: 'none', color: T.text, fontSize: 16, padding: '10px 0', fontFamily: 'inherit' }} />
+            <span className="mc-hide-md" style={{ fontSize: 12, color: T.dim, whiteSpace: 'nowrap' }}>Enter to send</span>
+            <button type="submit" className="mc-press" disabled={!typed.trim() || busy}
+              style={{ border: 0, borderRadius: 999, padding: '11px 20px', fontSize: 14, fontWeight: 800, cursor: 'pointer', fontFamily: 'inherit', background: typed.trim() ? T.lime : T.cardHi, color: typed.trim() ? T.ink : T.dim }}>
+              Send
+            </button>
+          </form>
+        </div>
+        {panel && receiptList}
+      </div>
     </Screen>
   );
 }
