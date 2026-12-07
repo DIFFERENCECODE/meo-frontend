@@ -3,7 +3,8 @@
 /**
  * The three screens between a browser and the panel:
  *
- *   signed out ──► Entry      email and password through Cognito, sign in or create
+ *   signed out ──► Entry      email and password on our own screens (useAuthFlow),
+ *                             sign in or create; nobody is sent to the identity provider
  *   signed in, not a practitioner ──► Setup   name and profession, grants the role
  *   practitioner, never onboarded ──► Onboarding   four short screens, once
  *
@@ -14,7 +15,8 @@
 
 import React, { useState } from 'react';
 import { ArrowRight, Loader2 } from 'lucide-react';
-import { apiFetch, clearIdToken, getLoginUrl, getLogoutUrl, getSignupUrl } from '@/app/lib/auth';
+import { apiFetch, signOut, storeTokens } from '@/app/lib/auth';
+import { PASSWORD_RULE, useAuthFlow, type AuthMode } from '@/app/lib/useAuthFlow';
 import { PERSONAS } from './persona';
 import { Diamond, Dot, T, usePersona } from './ui';
 import { RULE_DEFS, type Settings } from './practitioner-context';
@@ -37,26 +39,116 @@ const field: React.CSSProperties = { width: '100%', boxSizing: 'border-box', bac
 
 // ─── Signed out ──────────────────────────────────────────────────────────────
 
-export function Entry({ signedOut }: { signedOut?: boolean }) {
+const link: React.CSSProperties = { border: 0, background: 'none', color: T.muted, cursor: 'pointer', fontSize: 14, fontFamily: 'inherit', textDecoration: 'underline', textUnderlineOffset: 3, padding: 0 };
+const codeField: React.CSSProperties = { ...field, fontSize: 24, fontWeight: 800, letterSpacing: '0.4em', textAlign: 'center' };
+
+function Field({ label, hint, ...props }: { label: string; hint?: string } & React.InputHTMLAttributes<HTMLInputElement>) {
+  return (
+    <label style={{ display: 'flex', flexDirection: 'column', gap: 6, textAlign: 'left' }}>
+      <span style={{ fontSize: 14, fontWeight: 700 }}>{label}</span>
+      <input {...props} style={props.inputMode === 'numeric' ? codeField : field} />
+      {hint && <span style={{ fontSize: 13, color: T.dim }}>{hint}</span>}
+    </label>
+  );
+}
+
+const TITLES: Record<AuthMode, [string, string]> = {
+  login: ['Sign in', 'Your panel is where you left it.'],
+  register: ['Create a practitioner account', 'Email and password. We send a code to confirm your email.'],
+  verify: ['Check your email', ''],
+  forgot: ['Reset your password', 'We’ll email you a 6-digit code.'],
+  confirmReset: ['Enter your reset code', ''],
+  newPassword: ['Choose your password', 'Your account was set up for you. Pick the password you’ll use from now on.'],
+};
+
+/** The portal's own sign-in. Opens on the welcome; Sign in and Create an
+ *  account open their form in place, and Back returns to the welcome. */
+export function Entry({ signedOut, onSignedIn }: { signedOut?: boolean; onSignedIn: () => void }) {
+  const start = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('start') === 'register' ? 'register' : null;
+  const [open, setOpen] = useState<AuthMode | null>(start);
+  const f = useAuthFlow((t) => {
+    storeTokens(t);
+    if (start) window.history.replaceState(null, '', window.location.pathname);
+    onSignedIn();
+  }, start ?? 'login');
+
+  const show = (m: AuthMode) => { f.go(m); setOpen(m); };
+
+  if (!open) {
+    return (
+      <Frame>
+        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center', gap: 14 }}>
+          <Mark />
+          <div style={{ fontSize: 12, fontWeight: 800, letterSpacing: '0.14em', color: T.lime, marginTop: 14 }}>PRACTITIONER PORTAL · POWERED BY MEO</div>
+          <h1 style={{ margin: 0, fontSize: 30, fontWeight: 800, letterSpacing: '-0.02em', lineHeight: 1.2, textWrap: 'balance' }}>
+            {signedOut ? 'You’re signed out' : 'Your patients, between consultations'}
+          </h1>
+          <p style={{ margin: 0, color: T.muted, fontSize: 16, textWrap: 'pretty' }}>
+            {signedOut
+              ? 'MeO keeps working under your rules while you’re away. Anything that needs you will be waiting when you’re back.'
+              : 'MeO checks, reminds and summarises under your rules. Anything that needs your judgement waits for you.'}
+          </p>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10, width: '100%', marginTop: 12 }}>
+            <button type="button" className="mc-press" onClick={() => show('login')} style={primary}>Sign in <ArrowRight size={16} /></button>
+            <button type="button" className="mc-press" onClick={() => show('register')} style={quiet}>Create a practitioner account</button>
+          </div>
+        </div>
+      </Frame>
+    );
+  }
+
+  const m = f.mode;
+  const [title, sub] = TITLES[m];
+  const submit = { login: f.login, register: f.register, verify: f.verify, forgot: f.forgot, confirmReset: f.confirmReset, newPassword: f.setFirstPassword }[m];
+  const cta = { login: 'Sign in', register: 'Create account', verify: 'Confirm email', forgot: 'Email me a code', confirmReset: 'Save and sign in', newPassword: 'Save and sign in' }[m];
+  const back = m === 'login' || m === 'register' ? () => setOpen(null) : () => f.go('login');
+
   return (
     <Frame>
-      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center', gap: 14 }}>
-        <Mark />
-        <div style={{ fontSize: 12, fontWeight: 800, letterSpacing: '0.14em', color: T.lime, marginTop: 14 }}>PRACTITIONER PORTAL · POWERED BY MEO</div>
-        <h1 style={{ margin: 0, fontSize: 30, fontWeight: 800, letterSpacing: '-0.02em', lineHeight: 1.2, textWrap: 'balance' }}>
-          {signedOut ? 'You’re signed out' : 'Your patients, between consultations'}
-        </h1>
-        <p style={{ margin: 0, color: T.muted, fontSize: 16, textWrap: 'pretty' }}>
-          {signedOut
-            ? 'MeO keeps working under your rules while you’re away. Anything that needs you will be waiting when you’re back.'
-            : 'MeO checks, reminds and summarises under your rules. Anything that needs your judgement waits for you.'}
-        </p>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 10, width: '100%', marginTop: 12 }}>
-          <a className="mc-press" href={getLoginUrl()} style={primary}>Sign in <ArrowRight size={16} /></a>
-          <a className="mc-press" href={getSignupUrl()} style={quiet}>Create a practitioner account</a>
+      <form key={m} className="mc-enter" onSubmit={submit} noValidate style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+          <Mark size={22} />
+          <span style={{ flex: 1 }} />
+          <button type="button" onClick={back} style={{ ...link, textDecoration: 'none' }}>Back</button>
         </div>
-        <div style={{ fontSize: 13, color: T.dim, marginTop: 6 }}>Email and password. We send a code to confirm your email.</div>
-      </div>
+        <div>
+          <h1 style={{ margin: 0, fontSize: 28, fontWeight: 800, letterSpacing: '-0.02em', lineHeight: 1.2 }}>{title}</h1>
+          <p style={{ margin: '6px 0 0', color: T.muted }}>
+            {sub || <>We sent a 6-digit code to <b style={{ color: T.text }}>{f.email}</b>.</>}
+          </p>
+        </div>
+
+        {(m === 'login' || m === 'register' || m === 'forgot') && (
+          <Field label="Email" type="email" autoComplete="email" autoFocus value={f.email} onChange={(e) => f.setEmail(e.target.value)} placeholder="you@practice.co.uk" />
+        )}
+        {m === 'register' && (
+          <Field label="Your name" autoComplete="name" value={f.name} onChange={(e) => f.setName(e.target.value)} placeholder="Dr Jane Smith" />
+        )}
+        {(m === 'login' || m === 'register') && (
+          <Field label="Password" type="password" autoComplete={m === 'login' ? 'current-password' : 'new-password'} value={f.password}
+            onChange={(e) => f.setPassword(e.target.value)} hint={m === 'register' ? PASSWORD_RULE : undefined} />
+        )}
+        {(m === 'verify' || m === 'confirmReset') && (
+          <Field label="Code" inputMode="numeric" autoComplete="one-time-code" autoFocus maxLength={6} value={f.code} onChange={(e) => f.setCode(e.target.value)} placeholder="000000" />
+        )}
+        {(m === 'confirmReset' || m === 'newPassword') && (
+          <Field label="New password" type="password" autoComplete="new-password" autoFocus={m === 'newPassword'} value={f.newPassword}
+            onChange={(e) => f.setNewPassword(e.target.value)} hint={PASSWORD_RULE} />
+        )}
+
+        {f.error && <div role="alert" style={{ color: T.orange, fontSize: 14 }}>{f.error}</div>}
+        {f.info && !f.error && <div role="status" style={{ color: T.muted, fontSize: 14 }}>{f.info}</div>}
+
+        <button type="submit" className="mc-press" disabled={f.loading} style={{ ...primary, opacity: f.loading ? 0.7 : 1 }}>
+          {f.loading ? <Loader2 size={16} className="animate-spin" /> : <>{cta} <ArrowRight size={16} /></>}
+        </button>
+
+        <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+          {m === 'login' && <><button type="button" onClick={() => f.go('forgot')} style={link}>Forgot password?</button><button type="button" onClick={() => f.go('register')} style={link}>Create an account</button></>}
+          {m === 'register' && <button type="button" onClick={() => f.go('login')} style={link}>I already have an account</button>}
+          {(m === 'verify' || m === 'confirmReset') && <button type="button" onClick={m === 'verify' ? f.resend : () => f.forgot()} style={link}>Send a new code</button>}
+        </div>
+      </form>
     </Frame>
   );
 }
@@ -134,7 +226,7 @@ export function Setup({ email, defaultName, onDone }: { email?: string; defaultN
         <button type="submit" className="mc-press" disabled={!ready || busy} style={{ ...primary, opacity: ready ? 1 : 0.5 }}>
           {busy ? <Loader2 size={16} className="animate-spin" /> : <>Open my panel <ArrowRight size={16} /></>}
         </button>
-        <button type="button" onClick={() => { clearIdToken(); window.location.assign(getLogoutUrl()); }}
+        <button type="button" onClick={() => { void signOut(); }}
           style={{ border: 0, background: 'none', color: T.dim, cursor: 'pointer', fontSize: 13, fontFamily: 'inherit' }}>
           Not you? Use a different account
         </button>

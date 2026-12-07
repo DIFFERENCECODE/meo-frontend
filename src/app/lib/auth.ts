@@ -10,6 +10,10 @@ function getRedirectUri(): string {
 }
 const REDIRECT_URI = getRedirectUri();
 
+// Hosted-page URLs (the identity provider's own sign-in pages). Not linked
+// from anywhere since white-labelled auth (2026-12); kept as the fallback
+// while the in-app flow proves itself. Google and Apple still use
+// oauth2/authorize below, which goes straight to the provider.
 export function getLoginUrl(): string {
   const params = new URLSearchParams({
     client_id: CLIENT_ID,
@@ -224,7 +228,7 @@ export async function getValidIdToken(): Promise<string | null> {
   return refreshIdToken();
 }
 
-/** Redirect the current browser tab to Cognito Hosted UI login.
+/** Send the current tab to our own sign-in (signInPath).
  *  Clears local tokens first so a stale refresh_token can't loop the
  *  user back into an unauthenticated session. No-op in SSR. */
 export function redirectToLogin(reason?: string): void {
@@ -249,11 +253,11 @@ export function redirectToLogin(reason?: string): void {
     // Read the user's preferred language straight from localStorage —
     // we can't call React hooks from this non-component path. Falls
     // back to English if no choice has been persisted yet.
-    let msg = 'Session expired — redirecting to sign in';
+    let msg = 'Session expired. Please sign in again.';
     try {
       const lang = window.localStorage.getItem('meo_chat_lang') || 'en';
       const translated: Record<string, string> = {
-        en: 'Session expired — redirecting to sign in',
+        en: 'Session expired. Please sign in again.',
         ar: 'انتهت الجلسة — جارٍ التحويل لتسجيل الدخول',
         hi: 'सत्र समाप्त हो गया — साइन इन के लिए रीडायरेक्ट हो रहा है',
         nl: 'Sessie verlopen — wordt doorgestuurd naar aanmelden',
@@ -266,7 +270,7 @@ export function redirectToLogin(reason?: string): void {
       })
       .catch(() => {});
   }
-  window.location.assign(getLoginUrl());
+  window.location.assign(signInPath());
 }
 
 
@@ -419,8 +423,67 @@ export function resendConfirmationCode(email: string): Promise<{ ok: true }> {
   return postAuth('resend-code', { email });
 }
 
-export function loginWithPassword(email: string, password: string): Promise<PasswordAuthTokens> {
+/** An account someone else created (e.g. a demo or invited practitioner)
+ *  must choose its own password before the first sign-in. */
+export interface NewPasswordChallenge { challenge: 'NEW_PASSWORD_REQUIRED'; session: string }
+
+export function loginWithPassword(email: string, password: string): Promise<PasswordAuthTokens | NewPasswordChallenge> {
   return postAuth('login', { email, password });
+}
+
+export function completeNewPassword(email: string, session: string, newPassword: string): Promise<PasswordAuthTokens> {
+  return postAuth('new-password', { email, session, new_password: newPassword });
+}
+
+/** Store a signed-in session's tokens. */
+export function storeTokens(t: PasswordAuthTokens): void {
+  storeIdToken(t.id_token);
+  if (t.refresh_token) storeRefreshToken(t.refresh_token);
+}
+
+/** Where a signed-out visitor signs in, on our own pages: the portal gates
+ *  every portal path itself, the patient app signs in at its root. */
+export function signInPath(): string {
+  if (typeof window === 'undefined') return '/';
+  const { hostname, pathname } = window.location;
+  const portal = hostname.startsWith('clinician.') || pathname.startsWith('/clinician');
+  return portal ? pathname + window.location.search : '/';
+}
+
+/** Sign out without leaving our domain: revoke the session on the server
+ *  (so its refresh token can't be used again), clear this browser, then
+ *  land on our own sign-in. Revocation is best effort and never blocks. */
+export async function signOut(to?: string): Promise<void> {
+  const refresh = getRefreshToken();
+  const federated = isFederatedToken(getIdToken());
+  clearIdToken();
+  if (refresh) {
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), 2500);
+    await fetch('/api/auth/logout', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ refresh_token: refresh }), signal: ctl.signal, keepalive: true,
+    }).catch(() => {});
+    clearTimeout(timer);
+  }
+  if (typeof window === 'undefined') return;
+  // Google and Apple sign-ins leave a session cookie on our auth domain; if
+  // it survived, the next person to tap "Continue with Google" on a shared
+  // computer would be signed in as this one. Clear it with an invisible
+  // bounce through auth.meterbolic.com/logout, which lands on this origin.
+  if (federated) { window.location.replace(getLogoutUrl()); return; }
+  window.location.replace(to ?? signInPath());
+}
+
+/** True when a token came from Google or Apple rather than a password. */
+export function isFederatedToken(idToken: string | null): boolean {
+  if (!idToken) return false;
+  try {
+    const claims = JSON.parse(atob(idToken.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
+    return Array.isArray(claims.identities) && claims.identities.length > 0;
+  } catch {
+    return false;
+  }
 }
 
 export function requestPasswordReset(email: string): Promise<{ ok: true }> {

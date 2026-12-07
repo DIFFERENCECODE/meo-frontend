@@ -4,7 +4,7 @@ import React, { useEffect, useState } from 'react';
 import { LogIn, LogOut } from 'lucide-react';
 import { useTheme } from '@/theme/ThemeProvider';
 import {
-  clearIdToken, getLogoutUrl, getLoginUrl, getValidIdToken,
+  signOut as signOutEverywhere, getValidIdToken,
   getEmailFromIdToken, getNameFromIdToken,
 } from '@/app/lib/auth';
 
@@ -54,22 +54,13 @@ export function SidebarUser() {
     };
   }, []);
 
-  const signOut = () => {
-    clearIdToken();
-    try {
-      window.location.assign(getLogoutUrl());
-    } catch {
-      // Cognito unreachable or misconfigured: the local token is already gone,
-      // so land on the app root rather than leaving the person stuck.
-      window.location.replace(window.location.origin);
-    }
-  };
+  const signOut = () => { void signOutEverywhere('/'); };
 
   if (session === 'out') {
     return (
       <div className="flex items-center" style={{ gap: 10, padding: '10px 8px 2px' }}>
         <button
-          onClick={() => window.location.assign(getLoginUrl())}
+          onClick={() => window.location.assign('/')}
           className="flex flex-1 items-center justify-center transition-colors hover:bg-white/10"
           style={{
             gap: 8, height: 34, borderRadius: 9, border: 'none', cursor: 'pointer',

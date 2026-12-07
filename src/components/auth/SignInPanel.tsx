@@ -1,7 +1,10 @@
 'use client';
 
 /**
- * SignInPanel — the actual sign-in/sign-up UI, extracted out of
+ * The steps, calls and error wording live in useAuthFlow (shared with the
+ * practitioner portal); this file only draws them in the patient design.
+ *
+ * SignInPanel: the patient app's sign-in/sign-up UI, extracted out of
  * LandingPage.tsx (which keeps only the surrounding marketing shell: logo,
  * footer, right-side testimonial panel). Rebuilt as a mode state machine
  * mirroring meo-mobile's LoginScreen.tsx exactly, replacing the old
@@ -18,57 +21,14 @@
  * The post-auth onboarding wizard, by contrast, DOES use useTranslation()
  * since it lives inside the already-i18n'd authenticated app shell.
  */
-import React, { useState, FormEvent } from 'react';
+import React from 'react';
 import { Loader2, ArrowRight } from 'lucide-react';
-import {
-  getGoogleLoginUrl,
-  getAppleLoginUrl,
-  registerAccount,
-  confirmSignup,
-  resendConfirmationCode,
-  loginWithPassword,
-  requestPasswordReset,
-  confirmPasswordReset,
-  AuthRequestError,
-} from '@/app/lib/auth';
-
-type Mode = 'login' | 'register' | 'verify' | 'forgot' | 'confirmReset';
+import { getGoogleLoginUrl, getAppleLoginUrl } from '@/app/lib/auth';
+import { PASSWORD_RULE, useAuthFlow, type AuthMode } from '@/app/lib/useAuthFlow';
 
 interface Props {
   onAuthenticated: (idToken: string, refreshToken: string) => void;
-}
-
-/** Maps raw Cognito exception names to a plain-English message -- same
- * substring-free, exact-match table meo-mobile's friendlyErrorKey() uses,
- * just returning literal strings here instead of i18n keys (see module
- * doc for why). */
-function authErrorMessage(err: unknown): string {
-  const code = err instanceof AuthRequestError ? err.code : undefined;
-  const raw = err instanceof Error ? err.message : 'Something went wrong.';
-  switch (code) {
-    case 'NotAuthorizedException':
-      return 'Incorrect email or password.';
-    case 'UserNotFoundException':
-      return "We couldn't find an account with that email.";
-    case 'UserNotConfirmedException':
-      return 'Please verify your email first — we just sent you a new code.';
-    case 'UsernameExistsException':
-      return 'An account with that email already exists.';
-    case 'InvalidPasswordException':
-      return 'Password must be at least 8 characters.';
-    case 'CodeMismatchException':
-      return 'That code is incorrect.';
-    case 'ExpiredCodeException':
-      return 'That code has expired — request a new one.';
-    case 'LimitExceededException':
-      return 'Too many attempts. Please wait a moment and try again.';
-    case 'InvalidParameterException':
-      return 'Please check the details you entered.';
-    case 'TooManyRequestsException':
-      return 'Too many requests. Please wait a moment and try again.';
-    default:
-      return raw;
-  }
+  initialMode?: AuthMode;
 }
 
 const inputStyle: React.CSSProperties = { borderColor: '#d1d5db', color: '#111827', fontSize: '16px' };
@@ -78,135 +38,17 @@ const focusHandlers = {
   onBlur: (e: React.FocusEvent<HTMLInputElement>) => (e.currentTarget.style.borderColor = '#d1d5db'),
 };
 
-export default function SignInPanel({ onAuthenticated }: Props) {
-  const [mode, setMode] = useState<Mode>('login');
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [name, setName] = useState('');
-  const [code, setCode] = useState('');
-  const [newPassword, setNewPassword] = useState('');
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
-  const [info, setInfo] = useState('');
-
-  const resetTransientFields = () => {
-    setCode('');
-    setNewPassword('');
-    setError('');
-    setInfo('');
-  };
-
-  const handleLogin = async (e: FormEvent) => {
-    e.preventDefault();
-    setError('');
-    const trimmed = email.trim().toLowerCase();
-    if (!trimmed) { setError('Please enter your email.'); return; }
-    if (!password) { setError('Please enter your password.'); return; }
-    setLoading(true);
-    try {
-      const tokens = await loginWithPassword(trimmed, password);
-      onAuthenticated(tokens.id_token, tokens.refresh_token || '');
-    } catch (err) {
-      if (err instanceof AuthRequestError && err.code === 'UserNotConfirmedException') {
-        setMode('verify');
-        setInfo('Please verify your email — we just sent you a new code.');
-        try { await resendConfirmationCode(trimmed); } catch {}
-      } else {
-        setError(authErrorMessage(err));
-      }
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleRegister = async (e: FormEvent) => {
-    e.preventDefault();
-    setError('');
-    const trimmed = email.trim().toLowerCase();
-    if (!trimmed) { setError('Please enter your email.'); return; }
-    if (password.length < 8) { setError('Password must be at least 8 characters.'); return; }
-    setLoading(true);
-    try {
-      await registerAccount(trimmed, password, name.trim() || undefined);
-      resetTransientFields();
-      setInfo('Check your email for a 6-digit verification code.');
-      setMode('verify');
-    } catch (err) {
-      setError(authErrorMessage(err));
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleVerify = async (e: FormEvent) => {
-    e.preventDefault();
-    setError('');
-    if (code.trim().length !== 6) { setError('Please enter the 6-digit code.'); return; }
-    setLoading(true);
-    try {
-      await confirmSignup(email.trim().toLowerCase(), code.trim());
-      resetTransientFields();
-      setInfo('Your email is verified — you can sign in now.');
-      setMode('login');
-    } catch (err) {
-      setError(authErrorMessage(err));
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleResend = async () => {
-    setError('');
-    try {
-      await resendConfirmationCode(email.trim().toLowerCase());
-      setInfo('A new code is on its way.');
-    } catch (err) {
-      setError(authErrorMessage(err));
-    }
-  };
-
-  const handleForgot = async (e: FormEvent) => {
-    e.preventDefault();
-    setError('');
-    const trimmed = email.trim().toLowerCase();
-    if (!trimmed) { setError('Please enter your email.'); return; }
-    setLoading(true);
-    try {
-      await requestPasswordReset(trimmed);
-      resetTransientFields();
-      setInfo('If an account exists for that email, a reset code is on its way.');
-      setMode('confirmReset');
-    } catch (err) {
-      setError(authErrorMessage(err));
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleConfirmReset = async (e: FormEvent) => {
-    e.preventDefault();
-    setError('');
-    if (code.trim().length !== 6) { setError('Please enter the 6-digit code.'); return; }
-    if (newPassword.length < 8) { setError('Password must be at least 8 characters.'); return; }
-    setLoading(true);
-    try {
-      await confirmPasswordReset(email.trim().toLowerCase(), code.trim(), newPassword);
-      resetTransientFields();
-      setPassword('');
-      setInfo('Password reset — you can sign in with your new password now.');
-      setMode('login');
-    } catch (err) {
-      setError(authErrorMessage(err));
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const switchMode = (next: Mode) => {
-    setMode(next);
-    setError('');
-    setInfo('');
-  };
+export default function SignInPanel({ onAuthenticated, initialMode }: Props) {
+  const f = useAuthFlow((t) => onAuthenticated(t.id_token, t.refresh_token || ''), initialMode);
+  const { mode, email, setEmail, password, setPassword, name, setName, code, newPassword, setNewPassword, loading, error, info } = f;
+  const setCode = f.setCode;
+  const switchMode = f.go;
+  const handleLogin = f.login;
+  const handleRegister = f.register;
+  const handleVerify = f.verify;
+  const handleResend = f.resend;
+  const handleForgot = f.forgot;
+  const handleConfirmReset = f.confirmReset;
 
   return (
     <>
@@ -322,12 +164,13 @@ export default function SignInPanel({ onAuthenticated }: Props) {
             type="password"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
-            placeholder="Password (min. 8 characters)"
+            placeholder="Password"
             autoComplete="new-password"
             className={inputClass}
             style={inputStyle}
             {...focusHandlers}
           />
+          <p className="text-xs -mt-1" style={{ color: '#9ca3af' }}>{PASSWORD_RULE}</p>
           {error && <p className="text-xs" style={{ color: '#ef4444' }}>{error}</p>}
           {info && <p className="text-xs" style={{ color: '#16a34a' }}>{info}</p>}
           <button
@@ -358,7 +201,7 @@ export default function SignInPanel({ onAuthenticated }: Props) {
               pattern="[0-9]{6}"
               maxLength={6}
               value={code}
-              onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))}
+              onChange={(e) => setCode(e.target.value)}
               placeholder="000000"
               autoFocus
               suppressHydrationWarning
@@ -379,7 +222,7 @@ export default function SignInPanel({ onAuthenticated }: Props) {
           </form>
           <p className="mt-4 text-xs text-center" style={{ color: '#9ca3af' }}>
             Didn&apos;t receive it?{' '}
-            <button onClick={handleResend} className="underline hover:text-gray-600" style={{ color: '#6b7280' }}>Resend code</button>
+            <button type="button" onClick={handleResend} className="underline hover:text-gray-600" style={{ color: '#6b7280' }}>Resend code</button>
           </p>
         </>
       )}
@@ -412,7 +255,7 @@ export default function SignInPanel({ onAuthenticated }: Props) {
             </button>
           </form>
           <p className="mt-4 text-xs text-center" style={{ color: '#9ca3af' }}>
-            <button onClick={() => switchMode('login')} className="underline hover:text-gray-600" style={{ color: '#6b7280' }}>Back to sign in</button>
+            <button type="button" onClick={() => switchMode('login')} className="underline hover:text-gray-600" style={{ color: '#6b7280' }}>Back to sign in</button>
           </p>
         </>
       )}
@@ -430,7 +273,7 @@ export default function SignInPanel({ onAuthenticated }: Props) {
               pattern="[0-9]{6}"
               maxLength={6}
               value={code}
-              onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))}
+              onChange={(e) => setCode(e.target.value)}
               placeholder="000000"
               autoFocus
               suppressHydrationWarning
@@ -442,12 +285,13 @@ export default function SignInPanel({ onAuthenticated }: Props) {
               type="password"
               value={newPassword}
               onChange={(e) => setNewPassword(e.target.value)}
-              placeholder="New password (min. 8 characters)"
+              placeholder="New password"
               autoComplete="new-password"
               className={inputClass}
               style={inputStyle}
               {...focusHandlers}
             />
+            <p className="text-xs -mt-1" style={{ color: '#9ca3af' }}>{PASSWORD_RULE}</p>
             {error && <p className="text-xs" style={{ color: '#ef4444' }}>{error}</p>}
             {info && <p className="text-xs" style={{ color: '#16a34a' }}>{info}</p>}
             <button
@@ -457,6 +301,39 @@ export default function SignInPanel({ onAuthenticated }: Props) {
               style={{ background: '#1a3a3a', color: '#ffffff' }}
             >
               {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <>Reset password <ArrowRight className="h-4 w-4" /></>}
+            </button>
+          </form>
+        </>
+      )}
+
+      {mode === 'newPassword' && (
+        <>
+          <h1 className="text-[1.75rem] font-bold leading-tight" style={{ color: '#111827' }}>Choose your password</h1>
+          <p className="mt-2 text-sm" style={{ color: '#6b7280' }}>
+            For <span className="font-medium" style={{ color: '#111827' }}>{email}</span>. You&apos;ll use it from now on.
+          </p>
+          <form onSubmit={f.setFirstPassword} className="mt-8 flex flex-col gap-3">
+            <input
+              type="password"
+              value={newPassword}
+              onChange={(e) => setNewPassword(e.target.value)}
+              placeholder="New password"
+              autoComplete="new-password"
+              autoFocus
+              className={inputClass}
+              style={inputStyle}
+              {...focusHandlers}
+            />
+            <p className="text-xs -mt-1" style={{ color: '#9ca3af' }}>{PASSWORD_RULE}</p>
+            {error && <p className="text-xs" style={{ color: '#ef4444' }}>{error}</p>}
+            {info && !error && <p className="text-xs" style={{ color: '#16a34a' }}>{info}</p>}
+            <button
+              type="submit"
+              disabled={loading}
+              className="w-full flex items-center justify-center gap-2 rounded-lg py-2.5 text-sm font-semibold hover:opacity-90 transition-opacity disabled:opacity-60"
+              style={{ background: '#1a3a3a', color: '#ffffff' }}
+            >
+              {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <>Save and sign in <ArrowRight className="h-4 w-4" /></>}
             </button>
           </form>
         </>

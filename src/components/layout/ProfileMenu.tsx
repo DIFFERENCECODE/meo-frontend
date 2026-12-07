@@ -4,7 +4,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { User, CreditCard, LogOut, Moon, Sun } from 'lucide-react';
 import { useTheme } from '@/theme/ThemeProvider';
-import { getIdToken, getEmailFromIdToken, getNameFromIdToken, clearIdToken, getLogoutUrl } from '@/app/lib/auth';
+import { getIdToken, getEmailFromIdToken, getNameFromIdToken, signOut } from '@/app/lib/auth';
 
 function initials(email: string): string {
   const local = email.split('@')[0];
@@ -42,10 +42,7 @@ export function ProfileMenu() {
 
   const label = initials(email);
 
-  const handleSignOut = () => {
-    clearIdToken();
-    window.location.replace(window.location.origin);
-  };
+  const handleSignOut = () => { void signOut('/'); };
 
   return (
     <div ref={ref} className="relative">

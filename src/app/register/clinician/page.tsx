@@ -1,16 +1,18 @@
 'use client';
 
 /**
- * Practitioner sign-up now happens in the portal itself: Cognito email and
- * password, then a one-screen setup (src/app/clinician/Gate.tsx). The old
- * five-step form and its Stripe checkout are in git history (before
- * 2026-11-26) for when paid tiers return.
+ * Practitioner sign-up happens on the portal's own screens (Gate.tsx, Entry):
+ * this path opens the portal with the create-account form already open.
+ * On clinician.<env>.meterbolic.com this page is served at /register, and the
+ * portal at /; on any other host the portal lives at /clinician.
  */
 
 import { useEffect } from 'react';
-import { getSignupUrl } from '@/app/lib/auth';
 
 export default function ClinicianRegisterRedirect() {
-  useEffect(() => { window.location.replace(getSignupUrl()); }, []);
+  useEffect(() => {
+    const portal = window.location.pathname.startsWith('/register/clinician') ? '/clinician' : '/';
+    window.location.replace(`${portal}?start=register`);
+  }, []);
   return null;
 }

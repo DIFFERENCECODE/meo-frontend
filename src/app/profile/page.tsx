@@ -6,7 +6,7 @@ import { useRouter } from 'next/navigation';
 import { useTheme } from '@/theme/ThemeProvider';
 import { AppShell } from '@/components/layout/AppShell';
 import { getIdToken } from '@/app/lib/auth';
-import { getForgotPasswordUrl } from '@/app/lib/auth';
+import ResetPasswordInline from '@/components/auth/ResetPasswordInline';
 import { getBookings, cancelBooking, type BookingRecord } from '@/app/marketplace/bookings';
 import { buildCalendarEvent, googleCalendarUrl, outlookCalendarUrl, downloadICS } from '@/app/marketplace/calendar';
 
@@ -204,7 +204,7 @@ export default function ProfilePage() {
               <p style={{ color: colors.foreground }}>{profile?.email ?? '—'}</p>
             </div>
             <div>
-              <p className="t-lead mb-1" style={{ color: colors.muted }}>Cognito ID</p>
+              <p className="t-lead mb-1" style={{ color: colors.muted }}>Account ID</p>
               <p className="t-body2 font-mono" style={{ color: colors.foreground }}>{profile?.cognito_sub ?? '—'}</p>
             </div>
             <div>
@@ -523,18 +523,8 @@ export default function ProfilePage() {
 
           {/* Password Reset */}
           <div className="mt-6 pt-6 border-t" style={{ borderColor: colors.cardBorder }}>
-            <p className="t-lead mb-2" style={{ color: colors.muted }}>
-              Password and account recovery are managed by AWS Cognito.
-            </p>
-            <a
-              href={getForgotPasswordUrl()}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="t-lead underline"
-              style={{ color: colors.primary }}
-            >
-              Forgot password? Reset it here
-            </a>
+            <p className="t-lead mb-2 font-medium" style={{ color: colors.foreground }}>Password</p>
+            {profile?.email && <ResetPasswordInline email={profile.email} color={colors.primary} muted={colors.muted} border={colors.cardBorder} />}
           </div>
 
           {/* Your data — same construction as the password block above.

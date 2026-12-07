@@ -4,7 +4,7 @@ import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { ChevronLeft, ChevronRight, ChevronUp } from 'lucide-react';
-import { clearIdToken, getLogoutUrl, getValidIdToken } from '@/app/lib/auth';
+import { getValidIdToken, signOut } from '@/app/lib/auth';
 import { useTheme } from '@/theme/ThemeProvider';
 import { PortalStyles, T, Diamond, Dot, usePersona } from './ui';
 import { PERSONAS } from './persona';
@@ -25,7 +25,7 @@ export default function ClinicianLayout({ children }: { children: React.ReactNod
   useEffect(() => {
     (async () => {
       // The portal is served on its own origin (clinician.<env>.meterbolic.com),
-      // so it finishes the Cognito redirect itself: getValidIdToken() exchanges
+      // so it finishes a Google or Apple redirect itself: getValidIdToken() exchanges
       // a pending ?code= before anything else, or refreshes a stale token.
       const token = await getValidIdToken();
       if (!token) { setPhase('signed-out'); return; }
@@ -49,8 +49,8 @@ export default function ClinicianLayout({ children }: { children: React.ReactNod
       </div>
     );
   }
-  if (phase === 'signed-out') return <><PortalStyles /><Entry /></>;
-  if (phase === 'error') return <><PortalStyles /><Entry signedOut /></>;
+  if (phase === 'signed-out') return <><PortalStyles /><Entry onSignedIn={() => { setPhase('checking'); setN((x) => x + 1); }} /></>;
+  if (phase === 'error') return <><PortalStyles /><Entry signedOut onSignedIn={() => { setPhase('checking'); setN((x) => x + 1); }} /></>;
   if (phase === 'setup') return <><PortalStyles /><Setup email={profile.email} defaultName={profile.name} onDone={() => setN((x) => x + 1)} /></>;
 
   return (
@@ -230,7 +230,7 @@ function Shell({ children }: { children: React.ReactNode }) {
                 </span>
               </div>
               <div style={{ height: 1, background: T.line, margin: '4px 0' }} />
-              <button role="menuitem" className="mc-menuitem" onClick={() => { clearIdToken(); window.location.assign(getLogoutUrl()); }}
+              <button role="menuitem" className="mc-menuitem" onClick={() => { void signOut(); }}
                 style={{ display: 'flex', alignItems: 'center', gap: 12, border: 0, background: 'transparent', color: T.orange, borderRadius: 10, padding: '10px 12px', fontSize: 14, fontWeight: 700, cursor: 'pointer', textAlign: 'left', fontFamily: 'inherit' }}>
                 <Icon d={IC.out} color={T.orange} />Log out
               </button>

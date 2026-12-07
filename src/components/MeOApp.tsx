@@ -11,7 +11,7 @@ import { useLanguage, useTranslation } from '@/i18n/LanguageContext';
 import { AnalysisContent } from '@/components/analysis/AnalysisContent';
 import { SolutionContent } from '@/components/solution/SolutionContent';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
-import { getLoginUrl, getLogoutUrl, storeIdToken, getIdToken, clearIdToken, getSubFromIdToken, storeRefreshToken, getValidIdToken, apiFetch, completeSignInFromUrl } from '@/app/lib/auth';
+import { signOut, storeIdToken, getIdToken, clearIdToken, getSubFromIdToken, storeRefreshToken, getValidIdToken, apiFetch, completeSignInFromUrl } from '@/app/lib/auth';
 import LandingPage from '@/components/LandingPage';
 import { ProfileMenu } from '@/components/layout/ProfileMenu';
 import { ProtocolPanel, BAS_STATES, KRAFT_STATES, KRAFT_LEGACY_STATES } from '@/components/layout/ProtocolPanel';
@@ -138,9 +138,8 @@ function MeOAppInner() {
   };
 
   const handleLogout = () => {
-    clearIdToken();
     setIdToken(null);
-    window.location.replace(window.location.origin);
+    void signOut('/');
   };
 
   // On mount, capture ?code=... from Cognito redirect and exchange for tokens.
